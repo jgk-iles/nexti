@@ -87,3 +87,113 @@ fn bad_file_fails_cleanly() {
     let err = String::from_utf8(out.stderr).unwrap();
     assert!(err.contains("not a zip archive"), "{err}");
 }
+
+/// An MCP client (spoken as raw JSON-RPC over stdio, as Claude does) adds a
+/// note; it waits as a proposal until `nexti proposals accept`.
+#[test]
+fn mcp_agent_proposes_and_user_accepts() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::Stdio;
+
+    let dir = tempfile::tempdir().unwrap();
+    let collection = dir.path().join("collection.nexti");
+    let ok = nexti()
+        .arg("--collection")
+        .arg(&collection)
+        .arg("import")
+        .arg(fixture("sample-modern.apkg"))
+        .output()
+        .unwrap();
+    assert!(ok.status.success());
+
+    let mut child = nexti()
+        .arg("--collection")
+        .arg(&collection)
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let mut send = |v: serde_json::Value| {
+        writeln!(stdin, "{v}").unwrap();
+        stdin.flush().unwrap();
+    };
+    let mut recv = || {
+        let mut line = String::new();
+        stdout.read_line(&mut line).unwrap();
+        serde_json::from_str::<serde_json::Value>(&line).unwrap()
+    };
+    send(
+        serde_json::json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+        "protocolVersion":"2025-06-18","capabilities":{},
+        "clientInfo":{"name":"claude-code","title":"Claude Code","version":"1"}}}),
+    );
+    let init = recv();
+    assert!(
+        init["result"]["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("proposal")
+    );
+    send(serde_json::json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
+    send(serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}));
+    let tools = recv();
+    let names: Vec<&str> = tools["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    for t in [
+        "list_decks",
+        "list_note_types",
+        "search_notes",
+        "add_notes",
+        "preview_card",
+    ] {
+        assert!(names.contains(&t), "{names:?}");
+    }
+    send(
+        serde_json::json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{
+        "name":"add_notes","arguments":{"deck":"Science::Physics","note_type":"Basic",
+        "notes":[{"fields":{"Front":"Unit of force?","Back":"Newton"},"tags":["physics"]}]}}}),
+    );
+    let res = recv();
+    let text = res["result"]["content"][0]["text"].as_str().unwrap();
+    let body: serde_json::Value = serde_json::from_str(text).unwrap();
+    assert_eq!(body["status"], "proposed", "{text}");
+
+    // A bad call comes back as a tool error the agent can read.
+    send(
+        serde_json::json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{
+        "name":"add_notes","arguments":{"deck":"Nope","note_type":"Basic",
+        "notes":[{"fields":{"Front":"x"}}]}}}),
+    );
+    let res = recv();
+    assert_eq!(res["result"]["isError"], true, "{res}");
+    drop(send);
+    child.kill().ok();
+    child.wait().ok();
+
+    let run = |args: &[&str]| {
+        let out = nexti()
+            .arg("--collection")
+            .arg(&collection)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let list = run(&["proposals"]);
+    assert!(list.contains("from Claude Code"), "{list}");
+    assert!(list.contains("Unit of force?"), "{list}");
+    assert!(run(&["proposals", "accept", "all"]).contains("Accepted 1"));
+    assert!(run(&["proposals"]).contains("No proposals waiting"));
+}

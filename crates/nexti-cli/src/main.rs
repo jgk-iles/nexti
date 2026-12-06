@@ -9,6 +9,8 @@ use clap::{Parser, Subcommand};
 use nexti_import::{ImportOptions, import_package};
 use nexti_store::{Collection, Store, media_dir_for};
 
+mod mcp;
+
 #[derive(Parser)]
 #[command(
     name = "nexti",
@@ -41,6 +43,22 @@ enum Command {
     },
     /// List decks with what is due today (new, learning, review).
     Decks,
+    /// Run a local MCP server on stdin/stdout, for Claude and other agents.
+    /// Their changes arrive as proposals you accept.
+    Mcp,
+    /// List changes agents proposed, or accept/reject them.
+    Proposals {
+        #[command(subcommand)]
+        action: Option<ProposalAction>,
+    },
+}
+
+#[derive(Subcommand)]
+enum ProposalAction {
+    /// Apply a proposal (or `all`).
+    Accept { id: String },
+    /// Discard a proposal (or `all`).
+    Reject { id: String },
 }
 
 fn main() -> ExitCode {
@@ -102,6 +120,48 @@ fn run(cli: Cli) -> Result<()> {
                 let c = d.counts;
                 println!("{label:<40} {:>5} {:>5} {:>5}", c.new, c.learning, c.review);
             }
+        }
+        Command::Mcp => mcp::serve(collection)?,
+        Command::Proposals { action } => {
+            let mut col = Collection::open(&collection)
+                .with_context(|| format!("opening collection {}", collection.display()))?;
+            let pending = col.proposals()?;
+            let Some(action) = action else {
+                if pending.is_empty() {
+                    println!("No proposals waiting.");
+                }
+                for p in pending {
+                    println!(
+                        "{}  from {}",
+                        p.change.id.0,
+                        mcp::actor_name(&p.change.actor)
+                    );
+                    for line in p.summary {
+                        println!("    {line}");
+                    }
+                }
+                return Ok(());
+            };
+            let (id, accept) = match &action {
+                ProposalAction::Accept { id } => (id, true),
+                ProposalAction::Reject { id } => (id, false),
+            };
+            let ids: Vec<_> = if id == "all" {
+                pending.iter().map(|p| p.change.id).collect()
+            } else {
+                let uuid = uuid::Uuid::parse_str(id).context("not a proposal id")?;
+                vec![nexti_core::ChangeId(uuid)]
+            };
+            let now = time::OffsetDateTime::now_utc();
+            for id in &ids {
+                if accept {
+                    col.accept(*id, now)?;
+                } else {
+                    col.reject(*id)?;
+                }
+            }
+            let verb = if accept { "Accepted" } else { "Rejected" };
+            println!("{verb} {} proposal(s).", ids.len());
         }
     }
     Ok(())
