@@ -13,6 +13,8 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
 use gpui::{Bounds, Pixels, Window};
+
+use crate::theme::Theme;
 use wry::{
     Rect, WebView, WebViewBuilder,
     dpi::{LogicalPosition, LogicalSize},
@@ -24,19 +26,43 @@ const SHELL: &str = r#"<!doctype html>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src nexti: http://nexti.localhost data:; media-src nexti: http://nexti.localhost; font-src nexti: http://nexti.localhost data:; style-src 'unsafe-inline' nexti: http://nexti.localhost; script-src 'unsafe-inline' nexti: http://nexti.localhost; connect-src 'none'">
 <base href="BASE/media/">
 <style>
-html,body{margin:0;padding:0;min-height:100%}
-body{padding:24px}
+@font-face{font-family:"Source Serif 4";font-weight:400;src:url(BASE/nexti-fonts/SourceSerif4-Regular.ttf)}
+@font-face{font-family:"Source Serif 4";font-weight:600;src:url(BASE/nexti-fonts/SourceSerif4-Semibold.ttf)}
+@font-face{font-family:"Source Serif 4";font-style:italic;src:url(BASE/nexti-fonts/SourceSerif4-It.ttf)}
+html,body{margin:0;padding:0;min-height:100%;background:var(--nx-surface,white)}
+body{padding:32px 40px;box-sizing:border-box}
 .card{font-family:arial;font-size:20px;text-align:center;color:black;background-color:white}
 .cloze{font-weight:bold;color:blue}
+.nightMode .cloze{color:lightblue}
+body.card.nightMode{background-color:var(--nx-surface);color:var(--nx-text)}
 .nexti-error{color:#b00;font-family:system-ui;font-size:14px}
-.replay-button{border:none;background:#e9eef7;border-radius:50%;width:32px;height:32px;cursor:pointer;font-size:14px;vertical-align:middle}
+.replay-button{border:none;background:var(--nx-raised,#e9eef7);color:var(--nx-text,black);border-radius:50%;width:36px;height:36px;cursor:pointer;font-size:14px;vertical-align:middle}
 #typeans{font-size:18px;padding:4px 8px}
 </style>
 <style id="nt-css"></style>
+<style>
+/* Nexti's own card style, used when a note type still has Anki's default CSS. */
+body.nx-default{font-family:"Source Serif 4",Georgia,"Noto Serif CJK JP","Noto Serif JP",serif;font-size:28px;line-height:1.45;text-align:center;color:var(--nx-text);background:var(--nx-surface);min-height:100vh;display:flex;flex-direction:column;justify-content:center}
+body.nx-default #qa{max-width:36em;margin:0 auto;width:100%}
+body.nx-default hr#answer{border:0;height:1px;background:var(--nx-line);width:64px;margin:28px auto}
+body.nx-default .cloze{color:var(--nx-accent);font-weight:600}
+body.nx-default code,body.nx-default pre{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:.6em;background:var(--nx-base);border-radius:8px;padding:.15em .4em}
+body.nx-default pre{padding:12px 16px;text-align:left}
+body.nx-default img{max-width:100%;border-radius:10px}
+body.nx-default ruby rt{font-size:.5em;color:var(--nx-muted)}
+</style>
+<style id="nx-theme"></style>
 </head><body class="card"><div id="qa"></div>
 <script>
 window.nexti = {
-  show(css, html, ord) {
+  dark: false,
+  theme(vars, dark) {
+    document.getElementById('nx-theme').textContent = vars;
+    this.dark = dark;
+    document.body.classList.toggle('nightMode', dark);
+    document.body.classList.toggle('night_mode', dark);
+  },
+  show(css, html, ord, nexti) {
     document.getElementById('nt-css').textContent = css;
     const qa = document.getElementById('qa');
     qa.innerHTML = html;
@@ -46,7 +72,7 @@ window.nexti = {
       s.textContent = old.textContent;
       old.replaceWith(s);
     }
-    document.body.className = 'card card' + ord;
+    document.body.className = 'card card' + ord + (this.dark ? ' nightMode night_mode' : '') + (nexti ? ' nx-default' : '');
     window.scrollTo(0, 0);
   },
   clear() { document.getElementById('qa').innerHTML = ''; }
@@ -72,7 +98,7 @@ pub struct CardView {
 }
 
 impl CardView {
-    pub fn new(window: &Window, media_dir: PathBuf) -> wry::Result<Self> {
+    pub fn new(window: &Window, media_dir: PathBuf, theme: &Theme) -> wry::Result<Self> {
         let (tx, rx) = mpsc::channel();
         let webview = WebViewBuilder::new()
             .with_custom_protocol("nexti".into(), move |_id, req| {
@@ -87,19 +113,35 @@ impl CardView {
                 tx.send(msg).ok();
             })
             .with_url(base_url())
+            .with_background_color(background(theme))
             .with_visible(false)
             .build_as_child(&ParentWindow(window))?;
         Ok(Self { webview, rx })
     }
 
-    pub fn show(&self, css: &str, html: &str, ordinal: u16) {
+    /// Show one side of a card. `nexti_style` uses Nexti's own card style
+    /// (for note types that still have Anki's default CSS).
+    pub fn show(&self, css: &str, html: &str, ordinal: u16, nexti_style: bool) {
         let js = format!(
-            "nexti.show({}, {}, {})",
+            "nexti.show({}, {}, {}, {})",
             js_string(css),
             js_string(html),
-            ordinal + 1
+            ordinal + 1,
+            nexti_style
         );
         self.webview.evaluate_script(&js).ok();
+    }
+
+    /// Apply the app theme: CSS variables, Anki's night-mode classes, and the
+    /// background shown before a card loads.
+    pub fn set_theme(&self, theme: &Theme) {
+        let js = format!(
+            "nexti.theme({}, {})",
+            js_string(&theme.css_vars()),
+            theme.is_dark()
+        );
+        self.webview.evaluate_script(&js).ok();
+        self.webview.set_background_color(background(theme)).ok();
     }
 
     pub fn clear(&self) {
@@ -123,6 +165,28 @@ impl CardView {
             })
             .ok();
     }
+}
+
+fn background(theme: &Theme) -> wry::RGBA {
+    let b = |v: f32| (v.clamp(0., 1.) * 255.).round() as u8;
+    let c = theme.surface;
+    (b(c.r), b(c.g), b(c.b), 255)
+}
+
+/// Card fonts, bundled so cards never load anything from the network.
+fn bundled_font(name: &str) -> Option<&'static [u8]> {
+    Some(match name {
+        "SourceSerif4-Regular.ttf" => {
+            include_bytes!("../assets/fonts/source-serif-4/SourceSerif4-Regular.ttf")
+        }
+        "SourceSerif4-Semibold.ttf" => {
+            include_bytes!("../assets/fonts/source-serif-4/SourceSerif4-Semibold.ttf")
+        }
+        "SourceSerif4-It.ttf" => {
+            include_bytes!("../assets/fonts/source-serif-4/SourceSerif4-It.ttf")
+        }
+        _ => return None,
+    })
 }
 
 fn base_url() -> &'static str {
@@ -149,6 +213,15 @@ fn protocol(path: &str, media_dir: &Path) -> Response<Cow<'static, [u8]>> {
             .header(CONTENT_TYPE, "text/html; charset=utf-8")
             .body(Cow::Owned(shell.into_bytes()))
             .unwrap();
+    }
+    if let Some(name) = path.strip_prefix("/nexti-fonts/") {
+        return match bundled_font(name) {
+            Some(bytes) => Response::builder()
+                .header(CONTENT_TYPE, "font/ttf")
+                .body(Cow::Borrowed(bytes))
+                .unwrap(),
+            None => not_found(),
+        };
     }
     let Some(name) = path.strip_prefix("/media/") else {
         return not_found();
@@ -279,6 +352,11 @@ mod tests {
             assert_eq!(protocol(bad, &dir).status(), 404, "{bad}");
         }
         assert_eq!(protocol("/", &dir).status(), 200);
+        assert_eq!(
+            protocol("/nexti-fonts/SourceSerif4-Regular.ttf", &dir).status(),
+            200
+        );
+        assert_eq!(protocol("/nexti-fonts/../x", &dir).status(), 404);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
