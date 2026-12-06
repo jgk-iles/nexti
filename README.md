@@ -39,7 +39,8 @@ Requires Rust 1.100, pinned in `rust-toolchain.toml` to match the Zed revision G
 cargo test                     # core, store, import, server, cli (headless)
 cargo run -p nexti-cli -- import deck.apkg   # import an Anki package, print a fidelity report
 cargo run -p nexti-server      # http://127.0.0.1:7878/health
-cargo run -p nexti-desktop     # desktop app; needs GPU/windowing libs
+cargo run -p nexti-desktop     # desktop app: deck list, import, study; needs GPU/windowing libs
+cargo run -p nexti-desktop -- path/to/collection.nexti   # open a specific collection
 ```
 
 GPUI is taken from a pinned Zed commit, because the `gpui` crate on crates.io (0.2.2) is frozen and no longer builds; we'll switch once Zed publishes the standalone crate. The desktop crate is left out of the default workspace members so headless builds and CI don't need windowing libraries. On Linux it needs the same system packages as Zed (see Zed's `script/linux`); on macOS it needs Xcode and the Metal toolchain.
