@@ -1,35 +1,28 @@
 //! Anki package import and export. Import fidelity is the project's top risk,
 //! so this crate is milestone M1 and is tested against real collections.
+
 //!
-//! An .apkg/.colpkg is a zip holding a SQLite collection (`collection.anki21b`
-//! zstd-compressed in recent versions, else `collection.anki21` or
-//! `collection.anki2`), a `media` manifest and numbered media files.
+//! Entry point: [`import_package`], which returns an [`ImportReport`].
 
-use std::io::{Read, Seek};
+pub mod anki;
+mod import;
+pub mod media;
+pub mod package;
+mod proto;
+pub mod report;
 
-use anyhow::{Context, Result, bail};
+pub use import::{ImportOptions, import_package};
+pub use package::{CollectionFormat, Package, PackageMedia, detect_format};
+pub use report::{Counts, ImportReport, Issue, Tally};
 
-/// Which collection file a package carries, newest format first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CollectionFormat {
-    Anki21b,
-    Anki21,
-    Anki2,
-}
+#[cfg(test)]
+pub(crate) mod test_support {
+    use std::path::PathBuf;
 
-const CANDIDATES: [(&str, CollectionFormat); 3] = [
-    ("collection.anki21b", CollectionFormat::Anki21b),
-    ("collection.anki21", CollectionFormat::Anki21),
-    ("collection.anki2", CollectionFormat::Anki2),
-];
-
-/// Inspect a package and report which collection format it contains.
-pub fn detect_format<R: Read + Seek>(reader: R) -> Result<CollectionFormat> {
-    let archive = zip::ZipArchive::new(reader).context("not a zip archive")?;
-    for (name, format) in CANDIDATES {
-        if archive.index_for_name(name).is_some() {
-            return Ok(format);
-        }
+    /// Path of a committed public fixture (see `fixtures/public/README.md`).
+    pub fn fixture(name: &str) -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/public")
+            .join(name)
     }
-    bail!("no Anki collection found in package")
 }
