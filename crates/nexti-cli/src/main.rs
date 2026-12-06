@@ -7,7 +7,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use nexti_import::{ImportOptions, import_package};
-use nexti_store::{Store, media_dir_for};
+use nexti_store::{Collection, Store, media_dir_for};
 
 #[derive(Parser)]
 #[command(
@@ -39,6 +39,8 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// List decks with what is due today (new, learning, review).
+    Decks,
 }
 
 fn main() -> ExitCode {
@@ -84,6 +86,21 @@ fn run(cli: Cli) -> Result<()> {
                 if !dry_run {
                     println!("\nCollection: {}", collection.display());
                 }
+            }
+        }
+        Command::Decks => {
+            let mut col = Collection::open(&collection)
+                .with_context(|| format!("opening collection {}", collection.display()))?;
+            let decks = col.deck_list(time::OffsetDateTime::now_utc())?;
+            if decks.is_empty() {
+                println!("No decks yet. Import one with: nexti import <file.apkg>");
+            }
+            println!("{:<40} {:>5} {:>5} {:>5}", "deck", "new", "learn", "due");
+            for d in decks {
+                let name = d.name.rsplit("::").next().unwrap_or(&d.name);
+                let label = format!("{}{name}", "  ".repeat(d.depth));
+                let c = d.counts;
+                println!("{label:<40} {:>5} {:>5} {:>5}", c.new, c.learning, c.review);
             }
         }
     }

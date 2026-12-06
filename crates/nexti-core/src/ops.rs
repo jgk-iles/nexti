@@ -35,6 +35,13 @@ pub enum Op {
     /// written in the same transaction; this op records that it happened, by
     /// whom, and what it added, so history shows one entry per import.
     Import(ImportSummary),
+    /// A card was answered during study: FSRS rescheduled it and a review
+    /// was appended to the log.
+    Answer {
+        card: CardId,
+        rating: Rating,
+        review: ReviewId,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

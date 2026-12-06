@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 /// Bumped whenever the schema changes. Nothing has shipped yet, so older
 /// files are not migrated: they are refused with [`StoreError::Version`].
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 3;
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS deck_configs (id TEXT PRIMARY KEY, name TEXT NOT NULL, config TEXT NOT NULL);
@@ -40,7 +40,10 @@ CREATE TABLE IF NOT EXISTS revlog     (id TEXT PRIMARY KEY, card TEXT NOT NULL R
                                        ease_factor REAL NOT NULL, taken_ms INTEGER NOT NULL,
                                        stability REAL, difficulty REAL, stability_fast REAL, actor TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS changes    (id TEXT PRIMARY KEY, actor TEXT NOT NULL, status TEXT NOT NULL,
-                                       ops TEXT NOT NULL, idempotency_key TEXT UNIQUE, created_at_ms INTEGER NOT NULL);
+                                       ops TEXT NOT NULL, idempotency_key TEXT UNIQUE, created_at_ms INTEGER NOT NULL,
+                                       -- What undoing it restores (JSON), for changes that can be undone.
+                                       undo TEXT);
+CREATE TABLE IF NOT EXISTS settings   (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 -- Files referenced from note fields, stored by name in the media folder.
 CREATE TABLE IF NOT EXISTS media      (name TEXT PRIMARY KEY, sha1 TEXT NOT NULL, size INTEGER NOT NULL);
 -- Ids an object had in the app it was imported from, for re-imports and
@@ -66,6 +69,9 @@ pub enum StoreError {
 
 pub type Result<T> = std::result::Result<T, StoreError>;
 
+mod collection;
+pub use collection::{Collection, DeckSummary, StudyCard};
+
 /// Folder holding a collection's media files: `<collection>.media` beside it.
 pub fn media_dir_for(collection: &Path) -> PathBuf {
     let mut name = collection.file_name().unwrap_or_default().to_os_string();
@@ -79,20 +85,22 @@ pub enum ChangeStatus {
     Applied,
     Proposed,
     Rejected,
+    Undone,
 }
 
 impl ChangeStatus {
-    fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Applied => "applied",
             Self::Proposed => "proposed",
             Self::Rejected => "rejected",
+            Self::Undone => "undone",
         }
     }
 }
 
 pub struct Store {
-    conn: Connection,
+    pub(crate) conn: Connection,
 }
 
 impl Store {
@@ -320,7 +328,7 @@ pub struct MediaFile {
 /// An open write transaction. Dropped without [`Store::write`] returning
 /// `Ok`, it rolls back.
 pub struct Tx<'a> {
-    tx: rusqlite::Transaction<'a>,
+    pub(crate) tx: rusqlite::Transaction<'a>,
 }
 
 impl Tx<'_> {
@@ -329,9 +337,19 @@ impl Tx<'_> {
     }
 
     pub fn record_change(&self, change: &ChangeSet, status: ChangeStatus) -> Result<()> {
+        self.record_change_with_undo(change, status, None)
+    }
+
+    /// Record a change along with what undoing it restores.
+    pub fn record_change_with_undo(
+        &self,
+        change: &ChangeSet,
+        status: ChangeStatus,
+        undo: Option<&serde_json::Value>,
+    ) -> Result<()> {
         self.tx.execute(
-            "INSERT INTO changes (id, actor, status, ops, idempotency_key, created_at_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO changes (id, actor, status, ops, idempotency_key, created_at_ms, undo)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 change.id.0.to_string(),
                 serde_json::to_string(&change.actor)?,
@@ -339,7 +357,16 @@ impl Tx<'_> {
                 serde_json::to_string(&change.ops)?,
                 change.idempotency_key,
                 to_ms(OffsetDateTime::now_utc()),
+                undo.map(serde_json::Value::to_string),
             ],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_change_status(&self, id: ChangeId, status: ChangeStatus) -> Result<()> {
+        self.tx.execute(
+            "UPDATE changes SET status = ?2 WHERE id = ?1",
+            params![id.0.to_string(), status.as_str()],
         )?;
         Ok(())
     }
@@ -418,6 +445,43 @@ impl Tx<'_> {
                 serde_json::to_string(&note.tags)?,
                 to_ms(note.modified),
             ])?;
+        Ok(())
+    }
+
+    /// Replace a card's scheduling state (everything but its identity).
+    pub fn update_card(&self, card: &Card) -> Result<()> {
+        let memory = card.memory;
+        let n = self
+            .tx
+            .prepare_cached(
+                "UPDATE cards SET deck = ?2, state = ?3, queue = ?4, due_ms = ?5, new_position = ?6,
+                    interval_days = ?7, ease_factor = ?8, reps = ?9, lapses = ?10,
+                    remaining_steps = ?11, stability = ?12, difficulty = ?13, stability_fast = ?14,
+                    desired_retention = ?15, last_review_ms = ?16, flags = ?17
+                 WHERE id = ?1",
+            )?
+            .execute(params![
+                card.id.0.to_string(),
+                card.deck.0.to_string(),
+                card_state_str(card.state),
+                queue_str(card.queue),
+                card.due.map(to_ms),
+                card.new_position,
+                card.interval_days,
+                card.ease_factor,
+                card.reps,
+                card.lapses,
+                card.remaining_steps,
+                memory.map(|m| m.stability),
+                memory.map(|m| m.difficulty),
+                memory.map(|m| m.stability_fast),
+                card.desired_retention,
+                card.last_review.map(to_ms),
+                card.flags,
+            ])?;
+        if n == 0 {
+            return Err(StoreError::Corrupt("no such card"));
+        }
         Ok(())
     }
 
@@ -521,7 +585,7 @@ impl Tx<'_> {
     }
 }
 
-fn read_decks(conn: &Connection) -> Result<Vec<Deck>> {
+pub(crate) fn read_decks(conn: &Connection) -> Result<Vec<Deck>> {
     let mut stmt = conn.prepare("SELECT id, name, description, config FROM decks ORDER BY name")?;
     let rows = stmt.query_map([], |r| {
         Ok((
@@ -557,7 +621,7 @@ fn media_files(conn: &Connection) -> Result<Vec<MediaFile>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-fn card_from_row(r: &Row<'_>) -> Result<Card> {
+pub(crate) fn card_from_row(r: &Row<'_>) -> Result<Card> {
     Ok(Card {
         id: CardId(parse_uuid(&r.get::<_, String>(0)?)?),
         note: NoteId(parse_uuid(&r.get::<_, String>(1)?)?),
@@ -602,7 +666,7 @@ fn memory_from(s: Option<f32>, d: Option<f32>, fast: Option<f32>) -> Option<Memo
     }
 }
 
-fn card_state_str(s: CardState) -> &'static str {
+pub(crate) fn card_state_str(s: CardState) -> &'static str {
     match s {
         CardState::New => "new",
         CardState::Learning => "learning",
@@ -611,7 +675,7 @@ fn card_state_str(s: CardState) -> &'static str {
     }
 }
 
-fn queue_str(q: Queue) -> &'static str {
+pub(crate) fn queue_str(q: Queue) -> &'static str {
     match q {
         Queue::Active => "active",
         Queue::Suspended => "suspended",
@@ -643,15 +707,15 @@ fn parse_review_kind(s: &str) -> Result<ReviewKind> {
     })
 }
 
-fn parse_uuid(s: &str) -> Result<Uuid> {
+pub(crate) fn parse_uuid(s: &str) -> Result<Uuid> {
     Uuid::parse_str(s).map_err(|_| StoreError::Corrupt("id"))
 }
 
-fn to_ms(t: OffsetDateTime) -> i64 {
+pub(crate) fn to_ms(t: OffsetDateTime) -> i64 {
     (t.unix_timestamp_nanos() / 1_000_000) as i64
 }
 
-fn from_ms(ms: i64) -> Result<OffsetDateTime> {
+pub(crate) fn from_ms(ms: i64) -> Result<OffsetDateTime> {
     OffsetDateTime::from_unix_timestamp_nanos(ms as i128 * 1_000_000)
         .map_err(|_| StoreError::Corrupt("timestamp"))
 }
