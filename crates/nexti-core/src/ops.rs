@@ -9,12 +9,44 @@ use crate::model::*;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Op {
-    AddNote { deck: DeckId, note: Note },
-    UpdateNoteFields { note: NoteId, fields: Vec<String> },
-    SetTags { note: NoteId, tags: Vec<String> },
-    MoveCards { cards: Vec<CardId>, deck: DeckId },
-    Suspend { cards: Vec<CardId> },
-    Unsuspend { cards: Vec<CardId> },
+    AddNote {
+        deck: DeckId,
+        note: Note,
+    },
+    UpdateNoteFields {
+        note: NoteId,
+        fields: Vec<String>,
+    },
+    SetTags {
+        note: NoteId,
+        tags: Vec<String>,
+    },
+    MoveCards {
+        cards: Vec<CardId>,
+        deck: DeckId,
+    },
+    Suspend {
+        cards: Vec<CardId>,
+    },
+    Unsuspend {
+        cards: Vec<CardId>,
+    },
+    /// A whole package brought in from another app. The rows it created are
+    /// written in the same transaction; this op records that it happened, by
+    /// whom, and what it added, so history shows one entry per import.
+    Import(ImportSummary),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImportSummary {
+    /// Where it came from, e.g. "anki:Japanese.apkg".
+    pub source: String,
+    pub decks: u32,
+    pub note_types: u32,
+    pub notes: u32,
+    pub cards: u32,
+    pub reviews: u32,
+    pub media: u32,
 }
 
 /// How a batch of ops should be applied.

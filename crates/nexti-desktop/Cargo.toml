@@ -18,7 +18,7 @@ gpui = { git = "https://github.com/zed-industries/zed", rev = "344bcda06a4212414
 gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "344bcda06a42124147911e689684d48a8853ef6b", features = ["x11", "wayland"] }
 
 [[bin]]
-name = "nexti"
+name = "nexti-desktop"
 path = "src/main.rs"
 
 # D3 spike (#3): card area as a system webview. Dev-only until the decision lands.

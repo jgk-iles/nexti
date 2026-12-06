@@ -21,9 +21,14 @@ crates/
   nexti-store     SQLite storage (desktop local mode and server)
   nexti-import    Anki .apkg / .colpkg import and export
   nexti-server    REST API (OpenAPI), remote MCP endpoint, sync
+  nexti-cli       `nexti` command line (import, and more to come)
   nexti-desktop   GPUI desktop app: study, browse, edit, ACP pairing
+fixtures/
+  public/         synthetic Anki packages used by the import tests
+  private/        your own collections for local testing (git-ignored)
 docs/
   build-plan.md   MVP milestones, issues and open decisions
+  anki-import.md  what an Anki import keeps, skips and changes
 ```
 
 ## Building
@@ -31,7 +36,8 @@ docs/
 Requires Rust 1.100, pinned in `rust-toolchain.toml` to match the Zed revision GPUI comes from (rustup picks it up automatically).
 
 ```sh
-cargo test                     # core, store, import, server (headless)
+cargo test                     # core, store, import, server, cli (headless)
+cargo run -p nexti-cli -- import deck.apkg   # import an Anki package, print a fidelity report
 cargo run -p nexti-server      # http://127.0.0.1:7878/health
 cargo run -p nexti-desktop     # desktop app; needs GPU/windowing libs
 ```
