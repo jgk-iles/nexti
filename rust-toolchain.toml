@@ -1,0 +1,3 @@
+[toolchain]
+channel = "1.100.0" # matches the Zed revision gpui is pinned to
+components = ["rustfmt", "clippy"]

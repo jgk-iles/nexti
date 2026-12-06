@@ -1,0 +1,9 @@
+//! Nexti core: the one set of operations that the UI, the REST API, the MCP
+//! server and ACP pairing all go through. Nothing a human can do is closed to
+//! an agent, and the reverse.
+
+pub mod model;
+pub mod ops;
+pub mod scheduler;
+
+pub use model::*;

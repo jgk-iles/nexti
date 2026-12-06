@@ -1,0 +1,14 @@
+[package]
+name = "nexti-core"
+description = "Nexti domain model and core operations, shared by the server, desktop app and every agent interface."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+fsrs.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+time.workspace = true

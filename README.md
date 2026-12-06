@@ -1,0 +1,49 @@
+# Nexti
+
+**An open-source, agent-native spaced-repetition app.** Nexti keeps the learning model that makes Anki great (FSRS scheduling, notes, note types, templates, decks, tags) and rebuilds everything around it for a world where you study alongside AI agents.
+
+> Status: pre-alpha. Nothing here is usable yet. The plan lives in [docs/build-plan.md](docs/build-plan.md).
+
+## What makes it different
+
+- **Agents are first-class.** The desktop app, the REST API, the MCP server and ACP pair-authoring all call the same core operations. Nothing a human can do is closed to an agent, and the reverse.
+- **Bring your own agent.** Nexti is an [Agent Client Protocol](https://agentclientprotocol.com) client: connect Claude, Codex, Gemini or any ACP agent and write cards together in the editor.
+- **Humans stay in control.** Agent writes arrive as proposals you accept, edit or reject. An opt-in Auto mode lets a trusted agent write directly. Every change records who made it, and undo works across all of them.
+- **Scheduling stays deterministic.** FSRS via [fsrs-rs](https://github.com/open-spaced-repetition/fsrs-rs). An LLM never picks your intervals.
+- **Fast and native.** A Rust core and a [GPUI](https://www.gpui.rs) desktop app. No Electron.
+- **Your data is yours.** Works fully local with no account. Self-host the server for free, or use optional paid hosting for convenience. Paying never unlocks learning features. Import and export Anki `.apkg` files.
+
+## Layout
+
+```
+crates/
+  nexti-core      domain model, core operations, FSRS scheduler
+  nexti-store     SQLite storage (desktop local mode and server)
+  nexti-import    Anki .apkg / .colpkg import and export
+  nexti-server    REST API (OpenAPI), remote MCP endpoint, sync
+  nexti-desktop   GPUI desktop app: study, browse, edit, ACP pairing
+docs/
+  build-plan.md   MVP milestones, issues and open decisions
+```
+
+## Building
+
+Requires Rust 1.100, pinned in `rust-toolchain.toml` to match the Zed revision GPUI comes from (rustup picks it up automatically).
+
+```sh
+cargo test                     # core, store, import, server (headless)
+cargo run -p nexti-server      # http://127.0.0.1:7878/health
+cargo run -p nexti-desktop     # desktop app; needs GPU/windowing libs
+```
+
+GPUI is taken from a pinned Zed commit, because the `gpui` crate on crates.io (0.2.2) is frozen and no longer builds; we'll switch once Zed publishes the standalone crate. The desktop crate is left out of the default workspace members so headless builds and CI don't need windowing libraries. On Linux it needs the same system packages as Zed (see Zed's `script/linux`); on macOS it needs Xcode and the Metal toolchain.
+
+## Working on Nexti with agents
+
+This repository is built to be worked on by coding agents as well as people. See [AGENTS.md](AGENTS.md) for conventions.
+
+## License
+
+Not chosen yet. Nexti will be open source; the license is an open decision in the build plan.
+
+Nexti is an independent project and is not affiliated with Anki or Ankitects. "Anki" is a trademark of its owners.

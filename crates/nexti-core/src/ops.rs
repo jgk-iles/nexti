@@ -1,0 +1,85 @@
+//! Core operations. Agent writes are proposals by default: a diff the user
+//! accepts, edits or rejects. Auto mode lets a trusted actor apply directly.
+
+use serde::{Deserialize, Serialize};
+
+use crate::model::*;
+
+/// A single write against the collection.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum Op {
+    AddNote { deck: DeckId, note: Note },
+    UpdateNoteFields { note: NoteId, fields: Vec<String> },
+    SetTags { note: NoteId, tags: Vec<String> },
+    MoveCards { cards: Vec<CardId>, deck: DeckId },
+    Suspend { cards: Vec<CardId> },
+    Unsuspend { cards: Vec<CardId> },
+}
+
+/// How a batch of ops should be applied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WriteMode {
+    /// Validate and return the diff, change nothing.
+    DryRun,
+    /// Store as a pending proposal for the user to review (agent default).
+    Propose,
+    /// Apply now (users, and agents or tokens with Auto mode enabled).
+    Apply,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChangeSet {
+    pub id: ChangeId,
+    pub actor: Actor,
+    pub ops: Vec<Op>,
+    /// Client-supplied key so retried bulk writes are applied once.
+    pub idempotency_key: Option<String>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum OpError {
+    #[error("not found: {0}")]
+    NotFound(String),
+    #[error("invalid: {0}")]
+    Invalid(String),
+    #[error("not permitted for this actor")]
+    Forbidden,
+}
+
+/// Decide the effective write mode for an actor. Users always apply; agents
+/// and tokens propose unless Auto mode is on for them.
+pub fn effective_mode(actor: &Actor, requested: WriteMode, auto_mode: bool) -> WriteMode {
+    match (actor, requested) {
+        (_, WriteMode::DryRun) => WriteMode::DryRun,
+        (Actor::User, m) => m,
+        (_, WriteMode::Apply) if !auto_mode => WriteMode::Propose,
+        (_, m) => m,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn agents_propose_unless_auto() {
+        let agent = Actor::Agent {
+            name: "claude".into(),
+            via: AgentChannel::Acp,
+        };
+        assert_eq!(
+            effective_mode(&agent, WriteMode::Apply, false),
+            WriteMode::Propose
+        );
+        assert_eq!(
+            effective_mode(&agent, WriteMode::Apply, true),
+            WriteMode::Apply
+        );
+        assert_eq!(
+            effective_mode(&Actor::User, WriteMode::Apply, false),
+            WriteMode::Apply
+        );
+    }
+}

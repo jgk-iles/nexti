@@ -1,0 +1,12 @@
+[package]
+name = "nexti-store"
+description = "SQLite storage for Nexti collections, used on-device (local mode) and by the server."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+nexti-core.workspace = true
+rusqlite.workspace = true
+thiserror.workspace = true
