@@ -13,6 +13,7 @@ Joe's Anki collection imported intact, studied daily with FSRS in a fast native 
 | Model | Open source; everything works self-hosted for free; paid = managed hosting for convenience only | Decided |
 | License | AGPL-3.0-or-later across all crates | Decided (#1) |
 | Server database | SQLite, one database file per user on the server | Decided (#2) |
+| Card rendering | One system webview (wry) for the card area only, native GPUI for everything else; card HTML rendered in `nexti-core`; deck JS sandboxed, network off by default ([spike](spikes/d3-card-rendering.md)) | Decided (#3) |
 | Sync | Server-authoritative ordered change log of ChangeSets; field-level last-writer-wins with the losing edit kept in history; append-only review log | Decided (#4) |
 | Stack | Rust core and server; GPUI desktop as the main client (option B) | Leaning, built on here |
 | Data | Cloud-first with offline clients, plus a no-account local mode where the desktop runs the core on-device | Decided |
@@ -23,9 +24,7 @@ Joe's Anki collection imported intact, studied daily with FSRS in a fast native 
 
 ## Open decisions (tracked as issues in M0)
 
-D1 (license), D2 (server database) and D4 (sync model) are decided; see the table above.
-
-- **D3. Card rendering in GPUI.** Anki templates are HTML/CSS (and sometimes JS). GPUI has no HTML engine. Options: embed a system webview (wry) for the card area; render a sanitized HTML/CSS subset natively; or both (native for common cards, webview fallback). This is the largest technical unknown for the desktop app, so M0 includes a spike.
+D1 (license), D2 (server database), D3 (card rendering) and D4 (sync model) are decided; see the table above.
 
 ## Milestones
 
@@ -35,7 +34,7 @@ Order follows dependencies and the top risk (import fidelity) first. Rough sizes
 - **M0.1** Workspace scaffold, CI, AGENTS.md *(done in the first commit)*
 - **M0.2** Decide license (D1) *(decided: AGPL-3.0-or-later)*
 - **M0.3** Decide server database (D2) *(decided: SQLite per user)*
-- **M0.4** Spike: render Anki card HTML in a GPUI window (D3), using a few real templates including cloze and MathJax
+- **M0.4** Spike: render Anki card HTML in a GPUI window (D3), using a few real templates including cloze and MathJax *(decided: system webview for the card area)*
 - **M0.5** Design the sync model and write it up (D4) *(decided: ordered change log)*
 
 ### M1 · Import fidelity (≈2–3 weeks)

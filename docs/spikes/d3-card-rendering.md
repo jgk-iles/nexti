@@ -1,6 +1,6 @@
 # Spike D3: rendering Anki card HTML in the GPUI desktop app
 
-Issue: #3 (M0.4). Date: 6 December 2026. Status: **recommendation awaiting Joe's approval.**
+Issue: #3 (M0.4). Date: 6 December 2026. Status: **approved by Joe on 6 December 2026 (option A).**
 
 ## Recommendation (TL;DR)
 
@@ -126,6 +126,6 @@ Other risks: WebKitGTK versions vary by distro (we should test Ubuntu LTS, Fedor
 - **Servo** (on crates.io since April 2026, 0.8 now): full engine with JS and offscreen rendering, so it could fix the Wayland gap and give identical rendering everywhere. Young embedding API and a large dependency. The most credible long-term alternative to system webviews.
 - **WPE WebKit**: WebKit built for embedding with offscreen buffers; the likely Linux Wayland answer if Servo isn't ready.
 
-## Decision requested
+## Decision
 
-Approve **option A**: system webview (wry) for the card area only, native GPUI for everything else, card HTML rendered in `nexti-core`, deck JS on but sandboxed with network off by default. If approved, D3 is closed and M2.3 (study screen) builds on the prototype.
+Joe approved **option A**: system webview (wry) for the card area only, native GPUI for everything else, card HTML rendered in `nexti-core`, deck JS on but sandboxed with network off by default. D3 is closed, and M2.3 (study screen) builds on the prototype.
