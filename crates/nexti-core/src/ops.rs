@@ -9,6 +9,11 @@ use crate::model::*;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Op {
+    /// A new deck. Its parent (the name up to the last `::`) must already
+    /// exist or be created earlier in the same change.
+    CreateDeck {
+        deck: Deck,
+    },
     AddNote {
         deck: DeckId,
         note: Note,
