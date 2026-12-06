@@ -85,7 +85,6 @@ pub fn primary_button(
 }
 
 /// A borderless button for toolbars.
-#[allow(dead_code)] // used by the study screen
 pub fn ghost_button(
     t: &Theme,
     id: impl Into<SharedString>,
