@@ -749,7 +749,31 @@ fn collection_path() -> Result<PathBuf> {
     Ok(dirs.data_dir().join("collection.nexti"))
 }
 
+/// The card webview (WebKitGTK through wry) can only embed into an X11
+/// window, so on a Wayland desktop run the whole app through XWayland: hide
+/// the Wayland socket from GPUI and tell GTK to use X11. Native Wayland
+/// support comes with a different card host (see docs/linux.md).
+#[cfg(target_os = "linux")]
+fn prefer_xwayland() {
+    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+    let x11 = std::env::var_os("DISPLAY").is_some();
+    if wayland && x11 && std::env::var_os("NEXTI_NATIVE_WAYLAND").is_none() {
+        // SAFETY: called first thing in main, before any other thread exists.
+        unsafe {
+            std::env::remove_var("WAYLAND_DISPLAY");
+            std::env::set_var("GDK_BACKEND", "x11");
+        }
+    } else if wayland && !x11 {
+        eprintln!(
+            "nexti: Wayland without XWayland (no DISPLAY); cards may not show. \
+             Install xorg-xwayland or see docs/linux.md."
+        );
+    }
+}
+
 fn main() -> Result<()> {
+    #[cfg(target_os = "linux")]
+    prefer_xwayland();
     // Read the local UTC offset before any threads start (the `time` crate
     // refuses afterwards on some platforms).
     let offset = UtcOffset::current_local_offset().unwrap_or(UtcOffset::UTC);
