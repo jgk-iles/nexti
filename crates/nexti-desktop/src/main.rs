@@ -195,7 +195,8 @@ impl Nexti {
                     } else {
                         &card.rendered.question
                     };
-                    view.show(&card.rendered.css, html, card.card.ordinal);
+                    let nexti_style = nexti_core::render::is_stock_css(&card.rendered.css);
+                    view.show(&card.rendered.css, html, card.card.ordinal, nexti_style);
                 }
             }
             _ => {
@@ -366,6 +367,7 @@ impl Nexti {
             match msg {
                 FromWeb::Ready => {
                     self.web_ready = true;
+                    view.set_theme(&self.theme);
                     self.show_card();
                 }
                 FromWeb::Key(k) => {
@@ -1165,17 +1167,22 @@ fn main() -> Result<()> {
                 ..Default::default()
             },
             |window, cx| {
-                let card_view = match CardView::new(window, col.media_dir().to_owned()) {
-                    Ok(v) => Some(Rc::new(v)),
-                    Err(e) => {
-                        eprintln!("card webview unavailable: {e}");
-                        None
-                    }
-                };
                 let mode = theme::mode_for(window.appearance());
+                let card_view =
+                    match CardView::new(window, col.media_dir().to_owned(), &Theme::for_mode(mode))
+                    {
+                        Ok(v) => Some(Rc::new(v)),
+                        Err(e) => {
+                            eprintln!("card webview unavailable: {e}");
+                            None
+                        }
+                    };
                 let view = cx.new(|cx| {
                     cx.observe_window_appearance(window, |this: &mut Nexti, window, cx| {
                         this.theme = Theme::for_mode(theme::mode_for(window.appearance()));
+                        if let Some(v) = &this.card_view {
+                            v.set_theme(&this.theme);
+                        }
                         cx.notify();
                     })
                     .detach();

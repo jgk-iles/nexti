@@ -9,9 +9,6 @@
 //! anything from the network: Inter for the UI, JetBrains Mono for key hints,
 //! Source Serif 4 for card text (served to the webview).
 
-// Some tokens are only used once every screen has been restyled.
-#![allow(dead_code)]
-
 use std::borrow::Cow;
 
 use gpui::{App, Rgba, WindowAppearance, rgb};

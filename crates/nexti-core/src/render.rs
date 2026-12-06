@@ -552,6 +552,24 @@ fn latex_to_mathml(html: &str) -> String {
 
 // ---- helpers -----------------------------------------------------------
 
+/// True when a note type's CSS is Anki's untouched default (Basic or Cloze,
+/// old or new) or empty. Clients may then use their own theme-aware card style; any
+/// customised CSS is shown as the deck author wrote it.
+pub fn is_stock_css(css: &str) -> bool {
+    const STOCK_RULES: &[&str] = &[
+        ".card{font-family:arial;font-size:20px;text-align:center;color:black;background-color:white}",
+        ".card{font-family:arial;font-size:20px;line-height:1.5;text-align:center;color:black;background-color:white}",
+        ".cloze{font-weight:bold;color:blue}",
+        ".nightMode.cloze{color:lightblue}",
+    ];
+    let mut rest: String = css.chars().filter(|c| !c.is_whitespace()).collect();
+    rest = rest.replace(";}", "}");
+    for rule in STOCK_RULES {
+        rest = rest.replace(rule, "");
+    }
+    rest.is_empty()
+}
+
 /// True when HTML has no visible text and no media.
 pub fn is_blank(html: &str) -> bool {
     let lower = html.to_ascii_lowercase();
@@ -845,5 +863,16 @@ mod tests {
             let _ = render(&nt, &[t], 0);
             let _ = card_ordinals(&nt, &[t.into()]);
         }
+    }
+
+    #[test]
+    fn recognises_stock_css_only() {
+        let basic = ".card {\n    font-family: arial;\n    font-size: 20px;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n";
+        let new_cloze = ".card {\n    font-family: arial;\n    font-size: 20px;\n    line-height: 1.5;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n.cloze {\n    font-weight: bold;\n    color: blue;\n}\n.nightMode .cloze {\n    color: lightblue;\n}\n";
+        assert!(is_stock_css(basic));
+        assert!(is_stock_css(new_cloze));
+        assert!(!is_stock_css(&format!("{basic}.jp {{ font-size: 40px }}")));
+        assert!(!is_stock_css(".card { font-family: Georgia; }"));
+        assert!(is_stock_css(""), "no CSS at all also gets the client style");
     }
 }
