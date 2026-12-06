@@ -4,6 +4,7 @@
 //! the same core operations the CLI, REST and MCP use.
 
 mod card_view;
+mod theme;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -12,8 +13,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result};
 use gpui::{
-    App, Bounds, Context, FocusHandle, Hsla, KeyDownEvent, PathPromptOptions, Pixels, SharedString,
-    Window, WindowBounds, WindowOptions, canvas, div, prelude::*, px, rgb, size,
+    App, Bounds, Context, FocusHandle, KeyDownEvent, PathPromptOptions, Pixels, Rgba, SharedString,
+    Window, WindowBounds, WindowOptions, canvas, div, prelude::*, px, size,
 };
 use gpui_platform::application;
 use nexti_core::study::DayClock;
@@ -23,15 +24,7 @@ use nexti_store::{Collection, DeckSummary, Proposal, StudyCard};
 use time::{OffsetDateTime, UtcOffset};
 
 use card_view::{CardView, FromWeb};
-
-const BG: u32 = 0x111318;
-const PANEL: u32 = 0x1a1d24;
-const BORDER: u32 = 0x2a2d36;
-const TEXT: u32 = 0xe8e8ea;
-const MUTED: u32 = 0x9a9aa2;
-const NEW: u32 = 0x6ea8fe;
-const LEARN: u32 = 0xf08c7a;
-const DUE: u32 = 0x7ad49a;
+use theme::{RADIUS_MD, Theme, UI_FONT};
 
 enum Screen {
     Decks,
@@ -59,6 +52,7 @@ struct Nexti {
     card_bounds: Rc<RefCell<Bounds<Pixels>>>,
     proposals: Vec<Proposal>,
     data_version: i64,
+    theme: Theme,
 }
 
 impl Nexti {
@@ -346,15 +340,16 @@ impl Nexti {
     }
 
     fn render_decks(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = self.theme.clone();
         let rows = self.decks.iter().map(|d| {
             let id = d.id;
             let name = d.name.rsplit("::").next().unwrap_or(&d.name).to_string();
             let c = d.counts;
-            let count = |n: u32, color: u32| {
+            let count = |n: u32, color: Rgba| {
                 div()
                     .w(px(56.))
                     .text_right()
-                    .text_color(if n == 0 { rgb(0x4a4d56) } else { rgb(color) })
+                    .text_color(if n == 0 { t.faint } else { color })
                     .child(n.to_string())
             };
             div()
@@ -365,7 +360,7 @@ impl Nexti {
                 .py_2()
                 .rounded_md()
                 .cursor_pointer()
-                .hover(|s| s.bg(rgb(PANEL)))
+                .hover(|s| s.bg(t.surface))
                 .on_click(cx.listener(move |this, _, _, cx| this.open_deck(id, cx)))
                 .child(
                     div()
@@ -374,9 +369,9 @@ impl Nexti {
                         .truncate()
                         .child(name),
                 )
-                .child(count(c.new, NEW))
-                .child(count(c.learning, LEARN))
-                .child(count(c.review, DUE))
+                .child(count(c.new, t.new))
+                .child(count(c.learning, t.learning))
+                .child(count(c.review, t.due))
         });
 
         let empty = self.decks.is_empty();
@@ -394,16 +389,17 @@ impl Nexti {
                     .when(!self.proposals.is_empty(), |el| {
                         el.child(
                             button_owned(
+                                &t,
                                 "proposals",
                                 format!("Review {} proposed (P)", self.proposals.len()),
                             )
-                            .bg(rgb(0x3b4a6b))
+                            .bg(t.accent_soft)
                             .mr_2()
                             .on_click(cx.listener(|this, _, _, cx| this.open_proposals(cx))),
                         )
                     })
                     .child(
-                        button("import", "Import Anki deck… (I)")
+                        button(&t, "import", "Import Anki deck… (I)")
                             .on_click(cx.listener(|this, _, _, cx| this.import(cx))),
                     ),
             )
@@ -413,7 +409,7 @@ impl Nexti {
                         .flex()
                         .px_4()
                         .text_xs()
-                        .text_color(rgb(MUTED))
+                        .text_color(t.muted)
                         .child(div().flex_1())
                         .child(div().w(px(56.)).text_right().child("New"))
                         .child(div().w(px(56.)).text_right().child("Learn"))
@@ -432,13 +428,14 @@ impl Nexti {
             .when(empty, |el| {
                 el.child(
                     div()
-                        .text_color(rgb(MUTED))
+                        .text_color(t.muted)
                         .child("No decks yet. Import an Anki .apkg or .colpkg to begin."),
                 )
             })
     }
 
     fn render_study(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = self.theme.clone();
         let Screen::Study(study) = &self.screen else {
             unreachable!()
         };
@@ -451,9 +448,9 @@ impl Nexti {
             .px_6()
             .py_3()
             .border_b_1()
-            .border_color(rgb(BORDER))
+            .border_color(t.line)
             .child(
-                button("back", "← Decks (Esc)")
+                button(&t, "back", "← Decks (Esc)")
                     .on_click(cx.listener(|this, _, _, cx| this.back_to_decks(cx))),
             )
             .child(
@@ -464,12 +461,13 @@ impl Nexti {
             )
             .when_some(study.current.as_ref(), |el, card| {
                 let c = card.counts;
-                el.child(div().text_color(rgb(NEW)).child(c.new.to_string()))
-                    .child(div().text_color(rgb(LEARN)).child(c.learning.to_string()))
-                    .child(div().text_color(rgb(DUE)).child(c.review.to_string()))
+                el.child(div().text_color(t.new).child(c.new.to_string()))
+                    .child(div().text_color(t.learning).child(c.learning.to_string()))
+                    .child(div().text_color(t.due).child(c.review.to_string()))
             })
             .child(
-                button("undo", "Undo (U)").on_click(cx.listener(|this, _, _, cx| this.undo(cx))),
+                button(&t, "undo", "Undo (U)")
+                    .on_click(cx.listener(|this, _, _, cx| this.undo(cx))),
             );
 
         let Some(card) = &study.current else {
@@ -489,7 +487,7 @@ impl Nexti {
                         .child(div().text_xl().child("Done for today"))
                         .child(
                             div()
-                                .text_color(rgb(MUTED))
+                                .text_color(t.muted)
                                 .child("Nothing else is due in this deck. Come back tomorrow."),
                         ),
                 )
@@ -500,10 +498,10 @@ impl Nexti {
             let buttons = card.intervals.iter().map(|(rating, interval)| {
                 let rating = *rating;
                 let (label, key, color) = match rating {
-                    Rating::Again => ("Again", "1", 0xe5534b),
-                    Rating::Hard => ("Hard", "2", 0xd29922),
-                    Rating::Good => ("Good", "3", 0x57ab5a),
-                    Rating::Easy => ("Easy", "4", 0x539bf5),
+                    Rating::Again => ("Again", "1", t.again),
+                    Rating::Hard => ("Hard", "2", t.hard),
+                    Rating::Good => ("Good", "3", t.good),
+                    Rating::Easy => ("Easy", "4", t.easy),
                 };
                 div()
                     .id(SharedString::from(label))
@@ -514,22 +512,13 @@ impl Nexti {
                     .py_2()
                     .rounded_md()
                     .border_1()
-                    .border_color(rgb(BORDER))
-                    .bg(rgb(PANEL))
+                    .border_color(t.line)
+                    .bg(t.surface)
                     .cursor_pointer()
-                    .hover(|s| s.border_color(rgb(color)))
+                    .hover(|s| s.border_color(color))
                     .on_click(cx.listener(move |this, _, _, cx| this.rate(rating, cx)))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(MUTED))
-                            .child(interval.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_color(rgb(color))
-                            .child(format!("{label} ({key})")),
-                    )
+                    .child(div().text_xs().text_color(t.muted).child(interval.clone()))
+                    .child(div().text_color(color).child(format!("{label} ({key})")))
             });
             div()
                 .flex()
@@ -542,7 +531,7 @@ impl Nexti {
                 .flex()
                 .justify_center()
                 .child(
-                    button("show", "Show answer (Space)")
+                    button(&t, "show", "Show answer (Space)")
                         .w(px(260.))
                         .on_click(cx.listener(|this, _, _, cx| this.reveal(cx))),
                 )
@@ -574,32 +563,35 @@ impl Nexti {
     }
 }
 
-fn button(id: &'static str, label: &'static str) -> gpui::Stateful<gpui::Div> {
-    button_owned(id, label)
+fn button(t: &Theme, id: &'static str, label: &'static str) -> gpui::Stateful<gpui::Div> {
+    button_owned(t, id, label)
 }
 
 fn button_owned(
+    t: &Theme,
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
 ) -> gpui::Stateful<gpui::Div> {
     let id: SharedString = id.into();
     let label: SharedString = label.into();
+    let line = t.line;
     div()
         .id(id)
         .flex()
         .justify_center()
         .px_4()
         .py_2()
-        .rounded_md()
-        .bg(rgb(BORDER))
+        .rounded(px(RADIUS_MD))
+        .bg(t.raised)
         .text_sm()
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(0x363a45)))
+        .hover(move |s| s.bg(line))
         .child(label)
 }
 
 impl Nexti {
     fn render_proposals(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = self.theme.clone();
         let items = self.proposals.iter().map(|p| {
             let id = p.change.id;
             let when = p
@@ -613,7 +605,7 @@ impl Nexti {
                 .gap_2()
                 .p_4()
                 .rounded_md()
-                .bg(rgb(PANEL))
+                .bg(t.surface)
                 .child(
                     div()
                         .flex()
@@ -623,15 +615,18 @@ impl Nexti {
                             div()
                                 .flex_1()
                                 .text_sm()
-                                .text_color(rgb(MUTED))
+                                .text_color(t.muted)
                                 .child(format!("From {} at {when}", actor_name(&p.change.actor))),
                         )
-                        .child(button_owned(format!("reject-{}", id.0), "Reject").on_click(
-                            cx.listener(move |this, _, _, cx| this.decide(Some(id), false, cx)),
-                        ))
                         .child(
-                            button_owned(format!("accept-{}", id.0), "Accept")
-                                .bg(rgb(0x2f6b45))
+                            button_owned(&t, format!("reject-{}", id.0), "Reject").on_click(
+                                cx.listener(move |this, _, _, cx| this.decide(Some(id), false, cx)),
+                            ),
+                        )
+                        .child(
+                            button_owned(&t, format!("accept-{}", id.0), "Accept")
+                                .bg(t.accent)
+                                .text_color(t.on_accent)
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.decide(Some(id), true, cx)
                                 })),
@@ -655,14 +650,15 @@ impl Nexti {
                     .items_center()
                     .gap_2()
                     .child(
-                        button("back", "← Decks (Esc)")
+                        button(&t, "back", "← Decks (Esc)")
                             .on_click(cx.listener(|this, _, _, cx| this.back_to_decks(cx))),
                     )
                     .child(div().flex_1().text_xl().child("Proposed by agents"))
                     .when(self.proposals.len() > 1, |el| {
                         el.child(
-                            button("accept-all", "Accept all (A)")
-                                .bg(rgb(0x2f6b45))
+                            button(&t, "accept-all", "Accept all (A)")
+                                .bg(t.accent)
+                                .text_color(t.on_accent)
                                 .on_click(
                                     cx.listener(|this, _, _, cx| this.decide(None, true, cx)),
                                 ),
@@ -672,7 +668,7 @@ impl Nexti {
             .child(
                 div()
                     .text_sm()
-                    .text_color(rgb(MUTED))
+                    .text_color(t.muted)
                     .child("Nothing changes in your collection until you accept."),
             )
             .child(
@@ -686,7 +682,7 @@ impl Nexti {
                     .children(items),
             )
             .when(self.proposals.is_empty(), |el| {
-                el.child(div().text_color(rgb(MUTED)).child("No proposals waiting."))
+                el.child(div().text_color(t.muted).child("No proposals waiting."))
             })
     }
 }
@@ -701,6 +697,7 @@ fn actor_name(actor: &Actor) -> String {
 
 impl Render for Nexti {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = self.theme.clone();
         self.poll_web(cx);
         let body = match self.screen {
             Screen::Decks => self.render_decks(cx).into_any_element(),
@@ -718,8 +715,9 @@ impl Render for Nexti {
             .flex()
             .flex_col()
             .size_full()
-            .bg(rgb(BG))
-            .text_color(rgb(TEXT))
+            .font_family(UI_FONT)
+            .bg(t.base)
+            .text_color(t.text)
             .child(body)
             .child(
                 div()
@@ -727,9 +725,9 @@ impl Render for Nexti {
                     .px_6()
                     .py_1()
                     .border_t_1()
-                    .border_color(rgb(BORDER))
+                    .border_color(t.line)
                     .text_xs()
-                    .text_color(Hsla::from(rgb(MUTED)))
+                    .text_color(t.muted)
                     .child(div().flex_1().truncate().child(
                         notice.unwrap_or_else(|| self.collection_path.display().to_string().into()),
                     )),
@@ -808,6 +806,7 @@ fn main() -> Result<()> {
     gtk::init().context("GTK is needed for WebKitGTK on Linux")?;
 
     application().run(move |cx: &mut App| {
+        theme::load_fonts(cx);
         let bounds = Bounds::centered(None, size(px(1000.), px(720.)), cx);
         cx.open_window(
             WindowOptions {
@@ -822,7 +821,13 @@ fn main() -> Result<()> {
                         None
                     }
                 };
+                let mode = theme::mode_for(window.appearance());
                 let view = cx.new(|cx| {
+                    cx.observe_window_appearance(window, |this: &mut Nexti, window, cx| {
+                        this.theme = Theme::for_mode(theme::mode_for(window.appearance()));
+                        cx.notify();
+                    })
+                    .detach();
                     let mut app = Nexti {
                         col,
                         collection_path: path,
@@ -835,6 +840,7 @@ fn main() -> Result<()> {
                         card_bounds: Rc::default(),
                         proposals: Vec::new(),
                         data_version: 0,
+                        theme: Theme::for_mode(mode),
                     };
                     app.refresh_decks();
                     app
