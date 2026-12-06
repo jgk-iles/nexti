@@ -4,6 +4,8 @@
 
 pub mod model;
 pub mod ops;
+pub mod render;
 pub mod scheduler;
+pub mod study;
 
 pub use model::*;

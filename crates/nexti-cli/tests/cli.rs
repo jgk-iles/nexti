@@ -32,6 +32,21 @@ fn import_prints_report_and_writes_collection() {
     assert!(text.contains("filtered deck"), "{text}");
     assert!(collection.exists());
     assert!(dir.path().join("collection.nexti.media/neko.png").exists());
+
+    let out = nexti()
+        .arg("--collection")
+        .arg(&collection)
+        .arg("decks")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("Physics"), "{text}");
+    assert!(text.contains("  Vocab"), "{text}");
 }
 
 #[test]
