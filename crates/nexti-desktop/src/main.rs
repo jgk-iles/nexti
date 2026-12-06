@@ -9,11 +9,13 @@ mod theme;
 mod ui;
 
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result};
+use gpui::ScrollHandle;
 use gpui::{
     App, Bounds, Context, FocusHandle, FontWeight, KeyDownEvent, PathPromptOptions, Pixels, Rgba,
     SharedString, Window, WindowBounds, WindowOptions, canvas, div, prelude::*, px, relative, size,
@@ -62,6 +64,11 @@ struct Nexti {
     theme: Theme,
     /// Highlighted row in the deck list (keyboard selection).
     selected: usize,
+    /// Parent decks whose subdecks are hidden in the deck list.
+    collapsed: HashSet<DeckId>,
+    /// Set once the deck list has been folded for the first time.
+    folded_once: bool,
+    deck_scroll: ScrollHandle,
 }
 
 impl Nexti {
@@ -73,7 +80,17 @@ impl Nexti {
         match self.col.deck_list(Self::now()) {
             Ok(d) => {
                 self.decks = d;
+                // Start with big trees folded to their top level, as a
+                // tidy overview; the user unfolds what they want.
+                if !self.folded_once && !self.decks.is_empty() {
+                    self.folded_once = true;
+                    self.collapsed = (0..self.decks.len())
+                        .filter(|&i| self.has_children(i))
+                        .map(|i| self.decks[i].id)
+                        .collect();
+                }
                 self.selected = self.selected.min(self.decks.len().saturating_sub(1));
+                self.reveal_selected();
             }
             Err(e) => self.notice = Some(format!("Could not read decks: {e}").into()),
         }
@@ -316,6 +333,8 @@ impl Nexti {
         match key {
             "j" | "down" if on_decks => self.move_selection(1, cx),
             "k" | "up" if on_decks => self.move_selection(-1, cx),
+            "l" | "right" if on_decks => self.unfold_selected(cx),
+            "h" | "left" if on_decks => self.fold_selected(cx),
             "enter" | "Enter" if on_decks => {
                 if let Some(id) = self.study_target().map(|d| d.id) {
                     self.open_deck(id, cx);
@@ -344,24 +363,136 @@ impl Nexti {
         }
     }
 
-    /// The deck Enter studies: the highlighted one, or the first deck with
-    /// cards if the highlighted one has none.
+    /// The deck Enter studies: the highlighted one, or the first visible deck
+    /// with cards if the highlighted one has none.
     fn study_target(&self) -> Option<&DeckSummary> {
         let has_cards = |d: &&DeckSummary| d.counts.new + d.counts.learning + d.counts.review > 0;
         self.decks
             .get(self.selected)
             .filter(has_cards)
-            .or_else(|| self.decks.iter().find(has_cards))
+            .or_else(|| {
+                self.visible_decks()
+                    .into_iter()
+                    .map(|i| &self.decks[i])
+                    .find(has_cards)
+            })
             .or_else(|| self.decks.get(self.selected))
     }
 
-    fn move_selection(&mut self, by: isize, cx: &mut Context<Self>) {
-        if self.decks.is_empty() {
+    /// Whether deck `i` has subdecks (the list is in tree order).
+    fn has_children(&self, i: usize) -> bool {
+        self.decks
+            .get(i + 1)
+            .is_some_and(|next| next.depth > self.decks[i].depth)
+    }
+
+    /// Indices into `decks` of the rows shown: everything not inside a
+    /// folded parent.
+    fn visible_decks(&self) -> Vec<usize> {
+        let mut out = Vec::with_capacity(self.decks.len());
+        let mut hide_deeper_than: Option<usize> = None;
+        for (i, d) in self.decks.iter().enumerate() {
+            if let Some(depth) = hide_deeper_than {
+                if d.depth > depth {
+                    continue;
+                }
+                hide_deeper_than = None;
+            }
+            out.push(i);
+            if self.collapsed.contains(&d.id) && self.has_children(i) {
+                hide_deeper_than = Some(d.depth);
+            }
+        }
+        out
+    }
+
+    /// Index of the parent of deck `i`, if it has one.
+    fn parent_of(&self, i: usize) -> Option<usize> {
+        let depth = self.decks.get(i)?.depth;
+        (0..i).rev().find(|&j| self.decks[j].depth < depth)
+    }
+
+    /// If the selection is inside a folded parent, move it to that parent.
+    fn reveal_selected(&mut self) {
+        while let Some(p) = (0..self.decks.len())
+            .rev()
+            .filter(|&j| j < self.selected)
+            .find(|&j| {
+                self.decks[j].depth < self.decks[self.selected].depth
+                    && self.collapsed.contains(&self.decks[j].id)
+                    && self.is_ancestor(j, self.selected)
+            })
+        {
+            self.selected = p;
+        }
+    }
+
+    fn is_ancestor(&self, a: usize, mut i: usize) -> bool {
+        while let Some(p) = self.parent_of(i) {
+            if p == a {
+                return true;
+            }
+            i = p;
+        }
+        false
+    }
+
+    fn toggle_fold(&mut self, id: DeckId, cx: &mut Context<Self>) {
+        if !self.collapsed.remove(&id) {
+            self.collapsed.insert(id);
+        }
+        self.reveal_selected();
+        cx.notify();
+    }
+
+    /// Right / L: unfold the highlighted deck, or step into its first subdeck.
+    fn unfold_selected(&mut self, cx: &mut Context<Self>) {
+        let i = self.selected;
+        if !self.has_children(i) {
             return;
         }
-        let last = self.decks.len() as isize - 1;
-        self.selected = (self.selected as isize + by).clamp(0, last) as usize;
+        if !self.collapsed.remove(&self.decks[i].id) {
+            self.move_selection(1, cx);
+        }
         cx.notify();
+    }
+
+    /// Left / H: fold the highlighted deck, or go up to its parent.
+    fn fold_selected(&mut self, cx: &mut Context<Self>) {
+        let i = self.selected;
+        let Some(d) = self.decks.get(i) else { return };
+        if self.has_children(i) && !self.collapsed.contains(&d.id) {
+            self.collapsed.insert(d.id);
+        } else if let Some(p) = self.parent_of(i) {
+            self.selected = p;
+            self.scroll_to_selected();
+        }
+        cx.notify();
+    }
+
+    fn move_selection(&mut self, by: isize, cx: &mut Context<Self>) {
+        let visible = self.visible_decks();
+        if visible.is_empty() {
+            return;
+        }
+        let pos = visible
+            .iter()
+            .position(|&i| i == self.selected)
+            .unwrap_or(0) as isize;
+        let next = (pos + by).clamp(0, visible.len() as isize - 1) as usize;
+        self.selected = visible[next];
+        self.scroll_to_selected();
+        cx.notify();
+    }
+
+    fn scroll_to_selected(&self) {
+        if let Some(pos) = self
+            .visible_decks()
+            .iter()
+            .position(|&i| i == self.selected)
+        {
+            self.deck_scroll.scroll_to_item(pos);
+        }
     }
 
     fn poll_web(&mut self, cx: &mut Context<Self>) {
@@ -397,8 +528,13 @@ impl Nexti {
                 .child(n.to_string())
         };
         let target = self.study_target().map(|d| d.id);
-        let rows = self.decks.iter().enumerate().map(|(i, d)| {
+        let visible = self.visible_decks();
+        let rows = visible.iter().map(|&i| {
+            let d = &self.decks[i];
             let id = d.id;
+            let parent = self.has_children(i);
+            let folded = self.collapsed.contains(&id);
+            let chevron_hover = t.line;
             let name = d.name.rsplit("::").next().unwrap_or(&d.name).to_string();
             let c = d.counts;
             let selected = i == self.selected;
@@ -406,6 +542,7 @@ impl Nexti {
             div()
                 .id(SharedString::from(format!("deck-{id}")))
                 .flex()
+                .flex_none()
                 .items_center()
                 .h(px(44.))
                 .px_4()
@@ -417,11 +554,38 @@ impl Nexti {
                 .on_click(cx.listener(move |this, _, _, cx| this.open_deck(id, cx)))
                 .child(
                     div()
+                        .flex()
                         .flex_1()
-                        .pl(px(24. * d.depth as f32))
-                        .truncate()
-                        .when(d.depth == 0, |el| el.font_weight(FontWeight::SEMIBOLD))
-                        .child(name),
+                        .min_w_0()
+                        .items_center()
+                        .gap_1()
+                        .pl(px(20. * d.depth as f32))
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("fold-{id}")))
+                                .flex_none()
+                                .size(px(22.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(RADIUS_SM))
+                                .text_color(t.subtle)
+                                .text_xs()
+                                .when(parent, |el| {
+                                    el.child(if folded { "▸" } else { "▾" })
+                                        .hover(move |s| s.bg(chevron_hover))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.toggle_fold(id, cx);
+                                        }))
+                                }),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .when(parent, |el| el.font_weight(FontWeight::SEMIBOLD))
+                                .child(name),
+                        ),
                 )
                 .child(num(c.new, t.new))
                 .child(num(c.learning, t.learning))
@@ -526,6 +690,7 @@ impl Nexti {
             .flex_col()
             .flex_1()
             .min_w_0()
+            .min_h_0()
             .px(px(40.))
             .pt(px(28.))
             .gap(px(24.))
@@ -567,7 +732,9 @@ impl Nexti {
                     .flex_col()
                     .gap(px(2.))
                     .flex_1()
+                    .min_h_0()
                     .overflow_y_scroll()
+                    .track_scroll(&self.deck_scroll)
                     .children(rows),
             )
             .when(empty, |el| {
@@ -973,6 +1140,7 @@ impl Nexti {
             .flex_col()
             .flex_1()
             .min_w_0()
+            .min_h_0()
             .px(px(40.))
             .pt(px(28.))
             .gap(px(18.))
@@ -1019,6 +1187,7 @@ impl Nexti {
                     .flex_col()
                     .gap(px(14.))
                     .flex_1()
+                    .min_h_0()
                     .overflow_y_scroll()
                     .children(items)
                     .when(waiting == 0, |el| {
@@ -1071,6 +1240,7 @@ impl Render for Nexti {
         let hints: &[(&'static str, &'static str)] = match self.screen {
             Screen::Decks => &[
                 ("J K", "move"),
+                ("← →", "fold"),
                 ("Enter", "study"),
                 ("P", "proposals"),
                 ("C", "pair"),
@@ -1085,6 +1255,7 @@ impl Render for Nexti {
             .flex_col()
             .flex_1()
             .min_w_0()
+            .min_h_0()
             .child(body)
             .child(
                 div()
@@ -1225,6 +1396,9 @@ fn main() -> Result<()> {
                         pairing: PairState::default(),
                         theme: Theme::for_mode(mode),
                         selected: 0,
+                        collapsed: HashSet::new(),
+                        folded_once: false,
+                        deck_scroll: ScrollHandle::new(),
                     };
                     app.refresh_decks();
                     app
