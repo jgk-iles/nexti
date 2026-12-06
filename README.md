@@ -21,7 +21,7 @@ crates/
   nexti-store     SQLite storage (desktop local mode and server)
   nexti-import    Anki .apkg / .colpkg import and export
   nexti-server    REST API (OpenAPI), remote MCP endpoint, sync
-  nexti-cli       `nexti` command line (import, and more to come)
+  nexti-cli       `nexti` command line: import, decks, local MCP server, proposals
   nexti-desktop   GPUI desktop app: study, browse, edit, ACP pairing
 fixtures/
   public/         synthetic Anki packages used by the import tests
@@ -44,6 +44,23 @@ cargo run -p nexti-desktop -- path/to/collection.nexti   # open a specific colle
 ```
 
 GPUI is taken from a pinned Zed commit, because the `gpui` crate on crates.io (0.2.2) is frozen and no longer builds; we'll switch once Zed publishes the standalone crate. The desktop crate is left out of the default workspace members so headless builds and CI don't need windowing libraries. On Linux it needs the same system packages as Zed (see Zed's `script/linux`); on macOS it needs Xcode and the Metal toolchain.
+
+## Letting an agent add cards (MCP)
+
+`nexti mcp` is a local MCP server over stdio. Point any MCP client at it, for example Claude Code:
+
+```sh
+cargo install --path crates/nexti-cli          # puts `nexti` on your PATH
+claude mcp add nexti -- nexti mcp
+```
+
+or in a JSON MCP config (Claude Desktop and others):
+
+```json
+{ "mcpServers": { "nexti": { "command": "nexti", "args": ["mcp"] } } }
+```
+
+Tools: `list_decks`, `list_note_types`, `search_notes`, `get_note`, `add_notes`, `update_note`, `preview_card`, `get_change`, `list_proposals`. Agents' writes don't touch the collection directly: they become proposals that you accept or reject in the desktop app (press **P**) or with `nexti proposals [accept|reject <id|all>]`. The app picks up new proposals while it's open.
 
 ## Working on Nexti with agents
 

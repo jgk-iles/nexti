@@ -16,6 +16,12 @@ clap.workspace = true
 directories.workspace = true
 serde_json.workspace = true
 time.workspace = true
+nexti-core.workspace = true
+rmcp.workspace = true
+schemars.workspace = true
+serde.workspace = true
+tokio.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

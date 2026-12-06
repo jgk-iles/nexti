@@ -69,8 +69,10 @@ pub enum StoreError {
 
 pub type Result<T> = std::result::Result<T, StoreError>;
 
+mod agent;
 mod collection;
-pub use collection::{Collection, DeckSummary, StudyCard};
+pub use agent::{AgentError, AgentResult, NoteView, Proposal, Submitted};
+pub use collection::{Collection, DeckSummary, DueCountsView, StudyCard};
 
 /// Folder holding a collection's media files: `<collection>.media` beside it.
 pub fn media_dir_for(collection: &Path) -> PathBuf {
@@ -117,6 +119,9 @@ impl Store {
         if found != 0 && found != SCHEMA_VERSION {
             return Err(StoreError::Version { found });
         }
+        // The desktop app and an MCP server may share one file; wait for
+        // each other's short transactions instead of failing.
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.execute_batch(SCHEMA)?;

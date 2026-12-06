@@ -17,9 +17,9 @@ use gpui::{
 };
 use gpui_platform::application;
 use nexti_core::study::DayClock;
-use nexti_core::{Actor, DeckId, Rating};
+use nexti_core::{Actor, ChangeId, DeckId, Rating};
 use nexti_import::{ImportOptions, import_package};
-use nexti_store::{Collection, DeckSummary, StudyCard};
+use nexti_store::{Collection, DeckSummary, Proposal, StudyCard};
 use time::{OffsetDateTime, UtcOffset};
 
 use card_view::{CardView, FromWeb};
@@ -36,6 +36,7 @@ const DUE: u32 = 0x7ad49a;
 enum Screen {
     Decks,
     Study(Box<Study>),
+    Proposals,
 }
 
 struct Study {
@@ -56,6 +57,8 @@ struct Nexti {
     focus: FocusHandle,
     notice: Option<SharedString>,
     card_bounds: Rc<RefCell<Bounds<Pixels>>>,
+    proposals: Vec<Proposal>,
+    data_version: i64,
 }
 
 impl Nexti {
@@ -68,6 +71,68 @@ impl Nexti {
             Ok(d) => self.decks = d,
             Err(e) => self.notice = Some(format!("Could not read decks: {e}").into()),
         }
+        match self.col.proposals() {
+            Ok(p) => self.proposals = p,
+            Err(e) => self.notice = Some(format!("Could not read proposals: {e}").into()),
+        }
+        self.data_version = self.col.data_version().unwrap_or(self.data_version);
+    }
+
+    /// Pick up changes other processes (an agent over MCP, the CLI) wrote.
+    fn poll_collection(&mut self, cx: &mut Context<Self>) {
+        let Ok(version) = self.col.data_version() else {
+            return;
+        };
+        if version == self.data_version {
+            return;
+        }
+        let before = self.proposals.len();
+        self.refresh_decks();
+        let after = self.proposals.len();
+        if after > before {
+            let who = self
+                .proposals
+                .last()
+                .map(|p| actor_name(&p.change.actor))
+                .unwrap_or_default();
+            self.notice =
+                Some(format!("{who} proposed changes: {after} waiting for review (P)").into());
+        }
+        cx.notify();
+    }
+
+    fn open_proposals(&mut self, cx: &mut Context<Self>) {
+        self.refresh_decks();
+        self.screen = Screen::Proposals;
+        cx.notify();
+    }
+
+    fn decide(&mut self, id: Option<ChangeId>, accept: bool, cx: &mut Context<Self>) {
+        let ids: Vec<ChangeId> = match id {
+            Some(id) => vec![id],
+            None => self.proposals.iter().map(|p| p.change.id).collect(),
+        };
+        let mut failed = None;
+        for id in &ids {
+            let r = if accept {
+                self.col.accept(*id, Self::now())
+            } else {
+                self.col.reject(*id)
+            };
+            if let Err(e) = r {
+                failed = Some(e.to_string());
+            }
+        }
+        self.notice = Some(match failed {
+            Some(e) => format!("Could not apply a proposal: {e}").into(),
+            None if accept => format!("Accepted {} proposal(s)", ids.len()).into(),
+            None => format!("Rejected {} proposal(s)", ids.len()).into(),
+        });
+        self.refresh_decks();
+        if self.proposals.is_empty() {
+            self.screen = Screen::Decks;
+        }
+        cx.notify();
     }
 
     fn open_deck(&mut self, deck: DeckId, cx: &mut Context<Self>) {
@@ -251,8 +316,10 @@ impl Nexti {
             "2" => self.rate(Rating::Hard, cx),
             "3" => self.rate(Rating::Good, cx),
             "4" => self.rate(Rating::Easy, cx),
-            "escape" | "Escape" if studying => self.back_to_decks(cx),
+            "escape" | "Escape" if !matches!(self.screen, Screen::Decks) => self.back_to_decks(cx),
             "i" if !studying => self.import(cx),
+            "p" if !studying => self.open_proposals(cx),
+            "a" if matches!(self.screen, Screen::Proposals) => self.decide(None, true, cx),
             _ => {}
         }
     }
@@ -324,6 +391,17 @@ impl Nexti {
                     .flex()
                     .items_center()
                     .child(div().flex_1().text_xl().child("Decks"))
+                    .when(!self.proposals.is_empty(), |el| {
+                        el.child(
+                            button_owned(
+                                "proposals",
+                                format!("Review {} proposed (P)", self.proposals.len()),
+                            )
+                            .bg(rgb(0x3b4a6b))
+                            .mr_2()
+                            .on_click(cx.listener(|this, _, _, cx| this.open_proposals(cx))),
+                        )
+                    })
                     .child(
                         button("import", "Import Anki deck… (I)")
                             .on_click(cx.listener(|this, _, _, cx| this.import(cx))),
@@ -497,6 +575,15 @@ impl Nexti {
 }
 
 fn button(id: &'static str, label: &'static str) -> gpui::Stateful<gpui::Div> {
+    button_owned(id, label)
+}
+
+fn button_owned(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+) -> gpui::Stateful<gpui::Div> {
+    let id: SharedString = id.into();
+    let label: SharedString = label.into();
     div()
         .id(id)
         .flex()
@@ -511,12 +598,114 @@ fn button(id: &'static str, label: &'static str) -> gpui::Stateful<gpui::Div> {
         .child(label)
 }
 
+impl Nexti {
+    fn render_proposals(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let items = self.proposals.iter().map(|p| {
+            let id = p.change.id;
+            let when = p
+                .created_at
+                .to_offset(self.col.clock().offset)
+                .format(&time::macros::format_description!("[hour]:[minute]"))
+                .unwrap_or_default();
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .p_4()
+                .rounded_md()
+                .bg(rgb(PANEL))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_sm()
+                                .text_color(rgb(MUTED))
+                                .child(format!("From {} at {when}", actor_name(&p.change.actor))),
+                        )
+                        .child(button_owned(format!("reject-{}", id.0), "Reject").on_click(
+                            cx.listener(move |this, _, _, cx| this.decide(Some(id), false, cx)),
+                        ))
+                        .child(
+                            button_owned(format!("accept-{}", id.0), "Accept")
+                                .bg(rgb(0x2f6b45))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.decide(Some(id), true, cx)
+                                })),
+                        ),
+                )
+                .children(
+                    p.summary
+                        .iter()
+                        .map(|line| div().text_sm().child(line.clone())),
+                )
+        });
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .p_6()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        button("back", "← Decks (Esc)")
+                            .on_click(cx.listener(|this, _, _, cx| this.back_to_decks(cx))),
+                    )
+                    .child(div().flex_1().text_xl().child("Proposed by agents"))
+                    .when(self.proposals.len() > 1, |el| {
+                        el.child(
+                            button("accept-all", "Accept all (A)")
+                                .bg(rgb(0x2f6b45))
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.decide(None, true, cx)),
+                                ),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(MUTED))
+                    .child("Nothing changes in your collection until you accept."),
+            )
+            .child(
+                div()
+                    .id("proposal-list")
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .flex_1()
+                    .overflow_scroll()
+                    .children(items),
+            )
+            .when(self.proposals.is_empty(), |el| {
+                el.child(div().text_color(rgb(MUTED)).child("No proposals waiting."))
+            })
+    }
+}
+
+fn actor_name(actor: &Actor) -> String {
+    match actor {
+        Actor::User => "You".into(),
+        Actor::Agent { name, .. } => name.clone(),
+        Actor::Token { token_id } => format!("Token {token_id}"),
+    }
+}
+
 impl Render for Nexti {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.poll_web(cx);
         let body = match self.screen {
             Screen::Decks => self.render_decks(cx).into_any_element(),
             Screen::Study(_) => self.render_study(cx).into_any_element(),
+            Screen::Proposals => self.render_proposals(cx).into_any_element(),
         };
         let notice = self.notice.clone();
         div()
@@ -605,6 +794,8 @@ fn main() -> Result<()> {
                         focus: cx.focus_handle(),
                         notice: None,
                         card_bounds: Rc::default(),
+                        proposals: Vec::new(),
+                        data_version: 0,
                     };
                     app.refresh_decks();
                     app
@@ -616,7 +807,9 @@ fn main() -> Result<()> {
                 let weak = view.downgrade();
                 window
                     .spawn(cx, async move |cx| {
+                        let mut tick: u32 = 0;
                         loop {
+                            tick = tick.wrapping_add(1);
                             cx.background_executor()
                                 .timer(Duration::from_millis(8))
                                 .await;
@@ -625,7 +818,14 @@ fn main() -> Result<()> {
                                 gtk::main_iteration_do(false);
                             }
                             let alive = cx.update(|_window, cx| {
-                                weak.update(cx, |this, cx| this.poll_web(cx)).is_ok()
+                                weak.update(cx, |this, cx| {
+                                    this.poll_web(cx);
+                                    // About every 1.5s, look for agents' writes.
+                                    if tick.is_multiple_of(200) {
+                                        this.poll_collection(cx);
+                                    }
+                                })
+                                .is_ok()
                             });
                             if !matches!(alive, Ok(true)) {
                                 break;

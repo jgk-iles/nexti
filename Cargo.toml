@@ -41,6 +41,8 @@ sha1 = "0.11"
 hex = "0.4"
 unicode-normalization = "0.1"
 clap = { version = "4", features = ["derive"] }
+rmcp = { version = "3", features = ["server", "macros", "transport-io"] }
+schemars = "1"
 directories = "6"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal"] }
 axum = "0.8"

@@ -25,7 +25,7 @@ const CARD_COLUMNS: &str =
     desired_retention, last_review_ms, flags";
 
 pub struct Collection {
-    store: Store,
+    pub(crate) store: Store,
     media_dir: PathBuf,
     clock: DayClock,
 }

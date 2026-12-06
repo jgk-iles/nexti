@@ -1,0 +1,387 @@
+//! `nexti mcp`: a local MCP server over stdio, so an agent (Claude Code,
+//! Claude Desktop, any MCP client) can browse the collection and add or edit
+//! notes. Writes go through `Collection::submit` and are proposals the user
+//! accepts in the app or with `nexti proposals`, unless they turned on Auto
+//! mode for that agent.
+//!
+//! Each call opens the collection afresh, so the desktop app and this server
+//! can share the file and always see each other's changes.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use nexti_core::ops::{ChangeSet, Op, WriteMode};
+use nexti_core::{Actor, AgentChannel, ChangeId, NoteId, NoteTypeKind};
+use nexti_store::Collection;
+use rmcp::handler::server::router::tool::ToolRouter;
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::{ServerCapabilities, ServerConfig};
+use rmcp::service::{Peer, RoleServer};
+use rmcp::{ServerHandler, ServiceExt, tool, tool_handler, tool_router};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
+
+const INSTRUCTIONS: &str = "Nexti is a spaced-repetition app (an Anki successor). \
+These tools work on the user's local collection. Call list_decks and list_note_types \
+before adding notes, and search_notes to avoid duplicates. Field names are case-sensitive. \
+Use preview_card to check how a note renders. add_notes and update_note do not change the \
+collection directly: they create a proposal the user reviews and accepts in Nexti, unless \
+they turned on Auto mode for you. Tell the user when proposals are waiting. Cloze notes use \
+{{c1::answer}} or {{c1::answer::hint}}; math is \\(inline\\) or \\[display\\] LaTeX.";
+
+#[derive(Clone)]
+pub struct NextiMcp {
+    collection: PathBuf,
+    tool_router: ToolRouter<Self>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct SearchArgs {
+    /// Space-separated terms that must all match: `deck:Name` (includes
+    /// subdecks), `tag:name`, `note:Type`, or plain text matched against
+    /// field contents (case-insensitive). Empty lists everything.
+    #[serde(default)]
+    pub query: String,
+    /// At most this many notes (default 50).
+    pub limit: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct NoteIdArgs {
+    /// The note's id, from search_notes.
+    pub id: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct NewNote {
+    /// Field values by field name (from list_note_types). HTML is allowed.
+    /// Fields left out are empty.
+    pub fields: BTreeMap<String, String>,
+    /// Tags, e.g. ["physics", "chapter::3"].
+    #[serde(default)]
+    pub tags: Vec<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct AddNotesArgs {
+    /// Full deck name, e.g. "Science::Physics".
+    pub deck: String,
+    /// Note type name, e.g. "Basic" or "Cloze".
+    pub note_type: String,
+    pub notes: Vec<NewNote>,
+    /// true to only check the notes, without proposing anything.
+    #[serde(default)]
+    pub dry_run: bool,
+    /// Optional key so a retried call is not proposed twice.
+    pub idempotency_key: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct UpdateNoteArgs {
+    /// The note's id, from search_notes.
+    pub id: String,
+    /// Fields to change, by name. Fields left out keep their value.
+    #[serde(default)]
+    pub fields: BTreeMap<String, String>,
+    /// If given, replaces the note's tags.
+    pub tags: Option<Vec<String>>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct PreviewArgs {
+    pub note_type: String,
+    pub fields: BTreeMap<String, String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct ChangeArgs {
+    /// The change id returned by add_notes or update_note.
+    pub change_id: String,
+}
+
+#[derive(Serialize)]
+struct DeckOut {
+    name: String,
+    new: u32,
+    learning: u32,
+    review: u32,
+}
+
+fn json(v: &impl Serialize) -> Result<String, String> {
+    serde_json::to_string_pretty(v).map_err(|e| e.to_string())
+}
+
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+fn parse_id(s: &str) -> Result<uuid::Uuid, String> {
+    uuid::Uuid::parse_str(s.trim()).map_err(|_| format!("{s:?} is not a valid id"))
+}
+
+#[tool_router]
+impl NextiMcp {
+    pub fn new(collection: PathBuf) -> Self {
+        Self {
+            collection,
+            tool_router: Self::tool_router(),
+        }
+    }
+
+    fn open(&self) -> Result<Collection, String> {
+        Collection::open(&self.collection)
+            .map_err(|e| format!("could not open the collection: {e}"))
+    }
+
+    fn actor(client: &Peer<RoleServer>) -> Actor {
+        let name = client
+            .peer_info()
+            .map(|i| {
+                i.client_info
+                    .title
+                    .clone()
+                    .unwrap_or(i.client_info.name.clone())
+            })
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| "MCP agent".into());
+        Actor::Agent {
+            name,
+            via: AgentChannel::Mcp,
+        }
+    }
+
+    #[tool(description = "List decks with today's due counts (new, learning, review).")]
+    async fn list_decks(&self) -> Result<String, String> {
+        let mut col = self.open()?;
+        let decks = col.deck_list(OffsetDateTime::now_utc()).map_err(err)?;
+        json(
+            &decks
+                .into_iter()
+                .map(|d| DeckOut {
+                    name: d.name,
+                    new: d.counts.new,
+                    learning: d.counts.learning,
+                    review: d.counts.review,
+                })
+                .collect::<Vec<_>>(),
+        )
+    }
+
+    #[tool(description = "List note types with their field names and card templates.")]
+    async fn list_note_types(&self) -> Result<String, String> {
+        let col = self.open()?;
+        let out: Vec<_> = col
+            .store()
+            .note_types()
+            .map_err(err)?
+            .into_iter()
+            .map(|nt| {
+                serde_json::json!({
+                    "name": nt.name,
+                    "kind": if nt.kind == NoteTypeKind::Cloze { "cloze" } else { "standard" },
+                    "fields": nt.fields.iter().map(|f| &f.name).collect::<Vec<_>>(),
+                    "card_templates": nt.templates.iter().map(|t| &t.name).collect::<Vec<_>>(),
+                })
+            })
+            .collect();
+        json(&out)
+    }
+
+    #[tool(description = "Search notes. Returns ids, note type, decks, fields and tags.")]
+    async fn search_notes(&self, Parameters(a): Parameters<SearchArgs>) -> Result<String, String> {
+        let col = self.open()?;
+        json(
+            &col.search_notes(&a.query, a.limit.unwrap_or(50))
+                .map_err(err)?,
+        )
+    }
+
+    #[tool(description = "Get one note by id.")]
+    async fn get_note(&self, Parameters(a): Parameters<NoteIdArgs>) -> Result<String, String> {
+        let col = self.open()?;
+        json(&col.note(NoteId(parse_id(&a.id)?)).map_err(err)?)
+    }
+
+    #[tool(
+        description = "Add notes to a deck. Creates one proposal for all of them, which the user accepts in Nexti (applied at once if they enabled Auto mode for you). Returns the change id and status."
+    )]
+    async fn add_notes(
+        &self,
+        Parameters(a): Parameters<AddNotesArgs>,
+        client: Peer<RoleServer>,
+    ) -> Result<String, String> {
+        if a.notes.is_empty() {
+            return Err("notes is empty".into());
+        }
+        let mut col = self.open()?;
+        let ops = a
+            .notes
+            .into_iter()
+            .enumerate()
+            .map(|(i, n)| {
+                col.new_note_op(&a.deck, &a.note_type, &n.fields, n.tags)
+                    .map_err(|e| format!("note {}: {e}", i + 1))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        self.submit(&mut col, &client, ops, a.dry_run, a.idempotency_key)
+    }
+
+    #[tool(
+        description = "Change a note's fields and/or tags. Creates a proposal the user accepts (or applies at once in Auto mode)."
+    )]
+    async fn update_note(
+        &self,
+        Parameters(a): Parameters<UpdateNoteArgs>,
+        client: Peer<RoleServer>,
+    ) -> Result<String, String> {
+        let mut col = self.open()?;
+        let id = NoteId(parse_id(&a.id)?);
+        let note = col.note(id).map_err(err)?;
+        let mut ops = Vec::new();
+        if !a.fields.is_empty() {
+            if let Some(k) = a.fields.keys().find(|k| !note.fields.contains_key(*k)) {
+                let names: Vec<_> = note.fields.keys().collect();
+                return Err(format!(
+                    "this note has no field {k:?}; its fields are {names:?}"
+                ));
+            }
+            let note_type = col
+                .store()
+                .note_types()
+                .map_err(err)?
+                .into_iter()
+                .find(|n| n.name == note.note_type)
+                .ok_or("note type not found")?;
+            let fields = note_type
+                .fields
+                .iter()
+                .map(|f| {
+                    a.fields
+                        .get(&f.name)
+                        .or(note.fields.get(&f.name))
+                        .cloned()
+                        .unwrap_or_default()
+                })
+                .collect();
+            ops.push(Op::UpdateNoteFields { note: id, fields });
+        }
+        if let Some(tags) = a.tags {
+            ops.push(Op::SetTags { note: id, tags });
+        }
+        if ops.is_empty() {
+            return Err("nothing to change: give fields and/or tags".into());
+        }
+        self.submit(&mut col, &client, ops, false, None)
+    }
+
+    #[tool(
+        description = "Render how a note would look as cards (question and answer HTML), without saving anything."
+    )]
+    async fn preview_card(&self, Parameters(a): Parameters<PreviewArgs>) -> Result<String, String> {
+        let col = self.open()?;
+        let cards = col.preview_note(&a.note_type, &a.fields).map_err(err)?;
+        json(
+            &cards
+                .iter()
+                .map(|c| serde_json::json!({"question": c.question, "answer": c.answer}))
+                .collect::<Vec<_>>(),
+        )
+    }
+
+    #[tool(
+        description = "Check whether a proposed change was accepted, rejected or is still pending."
+    )]
+    async fn get_change(&self, Parameters(a): Parameters<ChangeArgs>) -> Result<String, String> {
+        let col = self.open()?;
+        let status = col
+            .change_status(ChangeId(parse_id(&a.change_id)?))
+            .map_err(err)?
+            .ok_or("no change with that id")?;
+        json(&serde_json::json!({ "change_id": a.change_id, "status": status }))
+    }
+
+    #[tool(description = "List changes waiting for the user's review, from any agent.")]
+    async fn list_proposals(&self) -> Result<String, String> {
+        let col = self.open()?;
+        let out: Vec<_> = col
+            .proposals()
+            .map_err(err)?
+            .into_iter()
+            .map(|p| {
+                serde_json::json!({
+                    "change_id": p.change.id.0.to_string(),
+                    "from": actor_name(&p.change.actor),
+                    "summary": p.summary,
+                })
+            })
+            .collect();
+        json(&out)
+    }
+}
+
+impl NextiMcp {
+    fn submit(
+        &self,
+        col: &mut Collection,
+        client: &Peer<RoleServer>,
+        ops: Vec<Op>,
+        dry_run: bool,
+        idempotency_key: Option<String>,
+    ) -> Result<String, String> {
+        let change = ChangeSet {
+            id: ChangeId::new(),
+            actor: Self::actor(client),
+            ops,
+            idempotency_key,
+        };
+        let mode = if dry_run {
+            WriteMode::DryRun
+        } else {
+            WriteMode::Apply
+        };
+        let out = col
+            .submit(change, mode, OffsetDateTime::now_utc())
+            .map_err(err)?;
+        let next = match out.status {
+            "proposed" => "Waiting for the user to accept it in Nexti. Check with get_change.",
+            "applied" => "Applied (Auto mode is on for you).",
+            _ => "Checked only; nothing was saved.",
+        };
+        json(&serde_json::json!({
+            "change_id": out.change_id.0.to_string(),
+            "status": out.status,
+            "summary": out.summary,
+            "next": next,
+        }))
+    }
+}
+
+pub fn actor_name(actor: &Actor) -> String {
+    match actor {
+        Actor::User => "you".into(),
+        Actor::Agent { name, .. } => name.clone(),
+        Actor::Token { token_id } => format!("token {token_id}"),
+    }
+}
+
+#[tool_handler(router = self.tool_router)]
+impl ServerHandler for NextiMcp {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_instructions(INSTRUCTIONS)
+    }
+}
+
+pub fn serve(collection: PathBuf) -> anyhow::Result<()> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            let server = NextiMcp::new(collection)
+                .serve(rmcp::transport::stdio())
+                .await?;
+            server.waiting().await?;
+            Ok(())
+        })
+}
