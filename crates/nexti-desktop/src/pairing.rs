@@ -1,20 +1,17 @@
 //! Pairing panel (M6.4, minimal): chat with the user's own agent over ACP,
 //! with its permission questions inline and its proposals beside the chat.
-//! Styling uses the app's current colours; the "Quiet focus" redesign will
-//! restyle it.
+//! Drawn from the app theme and shared `ui` building blocks.
 
 use std::sync::mpsc::Receiver;
 
 use gpui::{
-    Context, InteractiveElement, IntoElement, Keystroke, ParentElement, ScrollHandle, SharedString,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, rgb,
+    Context, FontWeight, InteractiveElement, IntoElement, Keystroke, ParentElement, ScrollHandle,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 use nexti_acp::{AgentSpec, Event, NextiTools, Pairing, PermissionRequest};
 
-use crate::{BORDER, MUTED, Nexti, PANEL, Screen, actor_name, button, button_owned};
-
-const ACCENT: u32 = 0x3b4a6b;
-const OK: u32 = 0x2f6b45;
+use crate::theme::{RADIUS_LG, RADIUS_MD};
+use crate::{Nexti, Screen, actor_name, ui};
 
 pub enum Entry {
     User(String),
@@ -241,23 +238,26 @@ impl Nexti {
     }
 
     pub fn render_pairing(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = self.theme.clone();
         let pair = &self.pairing;
         let header = div()
             .flex()
             .items_center()
             .gap_2()
             .child(
-                button("pair-back", "← Decks (Esc)")
-                    .on_click(cx.listener(|this, _, _, cx| this.back_to_decks(cx))),
+                div()
+                    .flex_1()
+                    .text_xl()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(if pair.active() {
+                        format!("Pairing with {}", pair.agent)
+                    } else {
+                        "Pair with an agent".into()
+                    }),
             )
-            .child(div().flex_1().text_xl().child(if pair.active() {
-                format!("Pairing with {}", pair.agent)
-            } else {
-                "Pair with an agent".into()
-            }))
             .when(pair.active(), |el| {
                 el.child(
-                    button("pair-stop", "Stop agent")
+                    ui::button(&t, "pair-stop", "Stop agent", None)
                         .on_click(cx.listener(|this, _, _, cx| this.stop_pairing(cx))),
                 )
             });
@@ -274,19 +274,29 @@ impl Nexti {
                         .items_center()
                         .gap_3()
                         .child(
-                            button_owned(format!("agent-{i}"), label)
-                                .bg(rgb(ACCENT))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.start_pairing(spec.clone(), cx)
-                                })),
+                            (if i == 0 {
+                                ui::primary_button(&t, format!("agent-{i}"), label, None)
+                            } else {
+                                ui::button(&t, format!("agent-{i}"), label, None)
+                            })
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| this.start_pairing(spec.clone(), cx),
+                            )),
                         )
-                        .child(div().text_xs().text_color(rgb(MUTED)).child(detail))
+                        .child(
+                            div()
+                                .min_w(px(0.))
+                                .truncate()
+                                .text_xs()
+                                .text_color(t.subtle)
+                                .child(detail),
+                        )
                 });
             div()
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(div().text_color(rgb(MUTED)).child(
+                .child(div().max_w(px(560.)).text_color(t.muted).child(
                     "Your own agent runs on this computer and talks to Nexti over ACP. \
                      It can read your decks and propose cards; nothing changes until you accept.",
                 ))
@@ -294,21 +304,21 @@ impl Nexti {
                 .into_any_element()
         } else {
             let entries = pair.entries.iter().map(|e| match e {
-                Entry::User(t) => div()
+                Entry::User(text) => div()
                     .self_end()
                     .max_w(px(520.))
                     .px_3()
                     .py_2()
-                    .rounded_md()
-                    .bg(rgb(ACCENT))
-                    .child(t.clone()),
-                Entry::Agent(t) => div().max_w(px(560.)).child(t.clone()),
-                Entry::Thought(t) => div()
-                    .max_w(px(560.))
+                    .rounded(px(RADIUS_LG))
+                    .bg(t.accent_soft)
+                    .child(text.clone()),
+                Entry::Agent(text) => div().max_w(px(600.)).child(text.clone()),
+                Entry::Thought(text) => div()
+                    .max_w(px(600.))
                     .text_sm()
                     .italic()
-                    .text_color(rgb(MUTED))
-                    .child(t.clone()),
+                    .text_color(t.subtle)
+                    .child(text.clone()),
                 Entry::Tool { title, status, .. } => {
                     let mark = match status.as_str() {
                         "completed" => "✓",
@@ -317,16 +327,16 @@ impl Nexti {
                     };
                     div()
                         .text_sm()
-                        .text_color(rgb(MUTED))
+                        .text_color(t.muted)
                         .child(format!("{mark} {title}"))
                 }
                 Entry::Plan(steps) => div()
                     .flex()
                     .flex_col()
                     .text_sm()
-                    .text_color(rgb(MUTED))
+                    .text_color(t.muted)
                     .children(steps.iter().map(|s| div().child(format!("• {s}")))),
-                Entry::Notice(t) => div().text_sm().text_color(rgb(MUTED)).child(t.clone()),
+                Entry::Notice(text) => div().text_sm().text_color(t.subtle).child(text.clone()),
             });
             div()
                 .id("pair-transcript")
@@ -335,6 +345,7 @@ impl Nexti {
                 .flex_col()
                 .gap_3()
                 .flex_1()
+                .min_h(px(0.))
                 .overflow_y_scroll()
                 .children(entries)
                 .into_any_element()
@@ -343,22 +354,22 @@ impl Nexti {
         let permission = pair.permission.as_ref().map(|req| {
             let buttons = req.choices.iter().enumerate().map(|(i, c)| {
                 let id = c.option_id.clone();
-                let b = button_owned(format!("perm-{i}"), c.label.clone())
-                    .on_click(cx.listener(move |this, _, _, cx| this.answer(Some(id.clone()), cx)));
-                if c.kind.starts_with("allow") {
-                    b.bg(rgb(OK))
+                let b = if c.kind.starts_with("allow") {
+                    ui::primary_button(&t, format!("perm-{i}"), c.label.clone(), None)
                 } else {
-                    b
-                }
+                    ui::button(&t, format!("perm-{i}"), c.label.clone(), None)
+                };
+                b.on_click(cx.listener(move |this, _, _, cx| this.answer(Some(id.clone()), cx)))
             });
             div()
                 .flex()
                 .flex_col()
                 .gap_2()
                 .p_3()
-                .rounded_md()
+                .rounded(px(RADIUS_MD))
                 .border_1()
-                .border_color(rgb(ACCENT))
+                .border_color(t.accent)
+                .bg(t.surface)
                 .child(format!("{} wants to: {}", pair.agent, req.title))
                 .child(div().flex().gap_2().children(buttons))
         });
@@ -378,11 +389,11 @@ impl Nexti {
                 .min_h(px(44.))
                 .px_3()
                 .py_2()
-                .rounded_md()
+                .rounded(px(RADIUS_MD))
                 .border_1()
-                .border_color(rgb(BORDER))
-                .bg(rgb(PANEL))
-                .when(empty, |el| el.text_color(rgb(MUTED)).child(placeholder))
+                .border_color(t.line)
+                .bg(t.surface)
+                .when(empty, |el| el.text_color(t.subtle).child(placeholder))
                 .when(!empty, |el| el.child(format!("{}▏", pair.input)))
         });
 
@@ -393,12 +404,14 @@ impl Nexti {
                 .flex_col()
                 .gap_1()
                 .p_3()
-                .rounded_md()
-                .bg(rgb(PANEL))
+                .rounded(px(RADIUS_MD))
+                .border_1()
+                .border_color(t.line)
+                .bg(t.surface)
                 .child(
                     div()
                         .text_xs()
-                        .text_color(rgb(MUTED))
+                        .text_color(t.subtle)
                         .child(format!("From {}", actor_name(&p.change.actor))),
                 )
                 .children(p.summary.iter().map(|l| div().text_sm().child(l.clone())))
@@ -408,17 +421,15 @@ impl Nexti {
                         .gap_2()
                         .pt_1()
                         .child(
-                            button_owned(SharedString::from(format!("p-acc-{}", id.0)), "Accept")
-                                .bg(rgb(OK))
+                            ui::primary_button(&t, format!("p-acc-{}", id.0), "Accept", None)
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.decide(Some(id), true, cx)
                                 })),
                         )
                         .child(
-                            button_owned(SharedString::from(format!("p-rej-{}", id.0)), "Reject")
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.decide(Some(id), false, cx)
-                                })),
+                            ui::button(&t, format!("p-rej-{}", id.0), "Reject", None).on_click(
+                                cx.listener(move |this, _, _, cx| this.decide(Some(id), false, cx)),
+                            ),
                         ),
                 )
         });
@@ -430,11 +441,11 @@ impl Nexti {
             .gap_2()
             .pl_4()
             .border_l_1()
-            .border_color(rgb(BORDER))
+            .border_color(t.line)
             .child(
                 div()
                     .text_sm()
-                    .text_color(rgb(MUTED))
+                    .text_color(t.muted)
                     .child(if self.proposals.is_empty() {
                         "Proposals will appear here.".to_string()
                     } else {
@@ -448,6 +459,7 @@ impl Nexti {
                     .flex_col()
                     .gap_2()
                     .flex_1()
+                    .min_h(px(0.))
                     .overflow_y_scroll()
                     .children(proposals),
             );
@@ -456,6 +468,7 @@ impl Nexti {
             .flex()
             .flex_col()
             .flex_1()
+            .min_h(px(0.))
             .p_6()
             .gap_3()
             .child(header)
