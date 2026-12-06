@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context as _, Result};
 use gpui::{
     App, Bounds, Context, FocusHandle, FontWeight, KeyDownEvent, PathPromptOptions, Pixels, Rgba,
-    SharedString, Window, WindowBounds, WindowOptions, canvas, div, prelude::*, px, size,
+    SharedString, Window, WindowBounds, WindowOptions, canvas, div, prelude::*, px, relative, size,
 };
 use gpui_platform::application;
 use nexti_core::study::DayClock;
@@ -25,7 +25,7 @@ use nexti_store::{Collection, DeckSummary, Proposal, StudyCard};
 use time::{OffsetDateTime, UtcOffset};
 
 use card_view::{CardView, FromWeb};
-use theme::{RADIUS_LG, RADIUS_MD, Theme, UI_FONT};
+use theme::{RADIUS_LG, RADIUS_MD, RADIUS_SM, Theme, UI_FONT};
 
 enum Screen {
     Decks,
@@ -39,6 +39,8 @@ struct Study {
     current: Option<StudyCard>,
     answer_shown: bool,
     shown_at: Instant,
+    /// Cards answered in this session, for the progress bar.
+    answered: u32,
 }
 
 struct Nexti {
@@ -148,6 +150,7 @@ impl Nexti {
             current: None,
             answer_shown: false,
             shown_at: Instant::now(),
+            answered: 0,
         }));
         self.load_next(cx);
     }
@@ -229,6 +232,8 @@ impl Nexti {
             .answer(card.card.id, rating, Self::now(), Actor::User, taken)
         {
             self.notice = Some(format!("Could not save the answer: {e}").into());
+        } else if let Screen::Study(study) = &mut self.screen {
+            study.answered += 1;
         }
         self.load_next(cx);
     }
@@ -237,7 +242,8 @@ impl Nexti {
         match self.col.undo_last_answer() {
             Ok(Some(_)) => {
                 self.notice = Some("Undid the last answer".into());
-                if matches!(self.screen, Screen::Study(_)) {
+                if let Screen::Study(study) = &mut self.screen {
+                    study.answered = study.answered.saturating_sub(1);
                     self.load_next(cx);
                 } else {
                     self.refresh_decks();
@@ -663,41 +669,75 @@ impl Nexti {
         };
         let card_bounds = self.card_bounds.clone();
         let view = self.card_view.clone();
+
+        let mut path: Vec<&str> = study.deck_name.split("::").collect();
+        let leaf = path.pop().unwrap_or_default().to_string();
+        let parents = path.join(" / ");
         let header = div()
             .flex()
             .items_center()
             .gap_4()
-            .px_6()
-            .py_3()
-            .border_b_1()
-            .border_color(t.line)
+            .px(px(24.))
+            .py(px(14.))
             .child(
-                button(&t, "back", "← Decks (Esc)")
+                ui::ghost_button(&t, "back", "Decks", Some("Esc"))
                     .on_click(cx.listener(|this, _, _, cx| this.back_to_decks(cx))),
             )
             .child(
                 div()
+                    .flex()
                     .flex_1()
+                    .gap_2()
+                    .text_sm()
                     .truncate()
-                    .child(study.deck_name.replace("::", " › ")),
+                    .when(!parents.is_empty(), |el| {
+                        el.child(div().text_color(t.muted).child(parents.clone()))
+                            .child(div().text_color(t.faint).child("/"))
+                    })
+                    .child(div().font_weight(FontWeight::MEDIUM).child(leaf)),
             )
             .when_some(study.current.as_ref(), |el, card| {
                 let c = card.counts;
-                el.child(div().text_color(t.new).child(c.new.to_string()))
-                    .child(div().text_color(t.learning).child(c.learning.to_string()))
-                    .child(div().text_color(t.due).child(c.review.to_string()))
+                el.child(
+                    div()
+                        .flex()
+                        .gap(px(14.))
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(div().text_color(t.new).child(c.new.to_string()))
+                        .child(div().text_color(t.learning).child(c.learning.to_string()))
+                        .child(div().text_color(t.due).child(c.review.to_string())),
+                )
             })
             .child(
-                button(&t, "undo", "Undo (U)")
+                ui::ghost_button(&t, "undo", "Undo", Some("U"))
                     .on_click(cx.listener(|this, _, _, cx| this.undo(cx))),
             );
 
+        let remaining = study
+            .current
+            .as_ref()
+            .map(|c| c.counts.new + c.counts.learning + c.counts.review)
+            .unwrap_or(0);
+        let progress = if study.answered + remaining == 0 {
+            0.
+        } else {
+            study.answered as f32 / (study.answered + remaining) as f32
+        };
+        let bar = div()
+            .mx(px(24.))
+            .h(px(2.))
+            .bg(t.line)
+            .child(div().h_full().w(relative(progress)).bg(t.accent));
+
         let Some(card) = &study.current else {
+            let answered = study.answered;
             return div()
                 .flex()
                 .flex_col()
                 .flex_1()
                 .child(header)
+                .child(bar)
                 .child(
                     div()
                         .flex()
@@ -705,12 +745,23 @@ impl Nexti {
                         .flex_1()
                         .items_center()
                         .justify_center()
-                        .gap_2()
-                        .child(div().text_xl().child("Done for today"))
+                        .gap_3()
                         .child(
                             div()
-                                .text_color(t.muted)
-                                .child("Nothing else is due in this deck. Come back tomorrow."),
+                                .text_size(px(28.))
+                                .font_weight(FontWeight::BOLD)
+                                .child("Done for today"),
+                        )
+                        .child(div().text_color(t.muted).child(match answered {
+                            0 => "Nothing is due in this deck right now.".to_string(),
+                            1 => "You reviewed 1 card. Nothing else is due here.".to_string(),
+                            n => format!("You reviewed {n} cards. Nothing else is due here."),
+                        }))
+                        .child(
+                            div().pt_3().child(
+                                ui::primary_button(&t, "done", "Back to decks", Some("Esc"))
+                                    .on_click(cx.listener(|this, _, _, cx| this.back_to_decks(cx))),
+                            ),
                         ),
                 )
                 .into_any_element();
@@ -722,25 +773,38 @@ impl Nexti {
                 let (label, key, color) = match rating {
                     Rating::Again => ("Again", "1", t.again),
                     Rating::Hard => ("Hard", "2", t.hard),
-                    Rating::Good => ("Good", "3", t.good),
+                    Rating::Good => ("Good", "3 · Space", t.good),
                     Rating::Easy => ("Easy", "4", t.easy),
                 };
+                // Good is what Space picks, so it is the highlighted default.
+                let default = rating == Rating::Good;
+                let mut tint = color;
+                tint.a = 0.08;
                 div()
                     .id(SharedString::from(label))
                     .flex()
                     .flex_col()
                     .items_center()
-                    .w(px(110.))
-                    .py_2()
-                    .rounded_md()
+                    .justify_center()
+                    .gap_1()
+                    .w(px(150.))
+                    .h(px(76.))
+                    .rounded(px(12.))
                     .border_1()
-                    .border_color(t.line)
+                    .border_color(if default { color } else { t.line })
                     .bg(t.surface)
+                    .when(default, |el| el.bg(tint))
                     .cursor_pointer()
-                    .hover(|s| s.border_color(color))
+                    .hover(move |s| s.border_color(color))
                     .on_click(cx.listener(move |this, _, _, cx| this.rate(rating, cx)))
                     .child(div().text_xs().text_color(t.muted).child(interval.clone()))
-                    .child(div().text_color(color).child(format!("{label} ({key})")))
+                    .child(
+                        div()
+                            .text_color(color)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(label),
+                    )
+                    .child(ui::kbd(&t, key))
             });
             div()
                 .flex()
@@ -753,8 +817,10 @@ impl Nexti {
                 .flex()
                 .justify_center()
                 .child(
-                    button(&t, "show", "Show answer (Space)")
-                        .w(px(260.))
+                    ui::primary_button(&t, "show", "Show answer", Some("Space"))
+                        .w(px(420.))
+                        .h(px(56.))
+                        .text_base()
                         .on_click(cx.listener(|this, _, _, cx| this.reveal(cx))),
                 )
                 .into_any_element()
@@ -765,50 +831,39 @@ impl Nexti {
             .flex_col()
             .flex_1()
             .child(header)
+            .child(bar)
             // Card area: GPUI lays it out; the webview is moved over it in prepaint.
             .child(
-                div().flex_1().m_4().rounded_md().overflow_hidden().child(
-                    canvas(
-                        move |bounds, _window, _cx| {
-                            *card_bounds.borrow_mut() = bounds;
-                            if let Some(v) = &view {
-                                v.set_bounds(bounds);
-                            }
-                        },
-                        |_, _, _, _| {},
-                    )
-                    .size_full(),
-                ),
+                div()
+                    .flex()
+                    .flex_1()
+                    .justify_center()
+                    .px(px(28.))
+                    .py(px(24.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .max_w(px(880.))
+                            .rounded(px(16.))
+                            .bg(t.surface)
+                            .overflow_hidden()
+                            .child(
+                                canvas(
+                                    move |bounds, _window, _cx| {
+                                        *card_bounds.borrow_mut() = bounds;
+                                        if let Some(v) = &view {
+                                            v.set_bounds(bounds);
+                                        }
+                                    },
+                                    |_, _, _, _| {},
+                                )
+                                .size_full(),
+                            ),
+                    ),
             )
-            .child(div().pb_6().pt_2().child(footer))
+            .child(div().pb(px(20.)).child(footer))
             .into_any_element()
     }
-}
-
-fn button(t: &Theme, id: &'static str, label: &'static str) -> gpui::Stateful<gpui::Div> {
-    button_owned(t, id, label)
-}
-
-fn button_owned(
-    t: &Theme,
-    id: impl Into<SharedString>,
-    label: impl Into<SharedString>,
-) -> gpui::Stateful<gpui::Div> {
-    let id: SharedString = id.into();
-    let label: SharedString = label.into();
-    let line = t.line;
-    div()
-        .id(id)
-        .flex()
-        .justify_center()
-        .px_4()
-        .py_2()
-        .rounded(px(RADIUS_MD))
-        .bg(t.raised)
-        .text_sm()
-        .cursor_pointer()
-        .hover(move |s| s.bg(line))
-        .child(label)
 }
 
 impl Nexti {
@@ -816,96 +871,157 @@ impl Nexti {
         let t = self.theme.clone();
         let items = self.proposals.iter().map(|p| {
             let id = p.change.id;
+            let who = actor_name(&p.change.actor);
+            let initial = who.chars().next().unwrap_or('?').to_uppercase().to_string();
             let when = p
                 .created_at
                 .to_offset(self.col.clock().offset)
                 .format(&time::macros::format_description!("[hour]:[minute]"))
                 .unwrap_or_default();
+            let mut edge = t.good;
+            edge.a = 0.9;
             div()
                 .flex()
                 .flex_col()
-                .gap_2()
-                .p_4()
-                .rounded_md()
+                .rounded(px(RADIUS_LG))
                 .bg(t.surface)
+                .overflow_hidden()
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap_2()
+                        .gap(px(10.))
+                        .px(px(16.))
+                        .py(px(12.))
+                        .border_b_1()
+                        .border_color(t.line)
+                        .child(
+                            div()
+                                .size(px(22.))
+                                .rounded(px(RADIUS_SM))
+                                .bg(t.accent_soft)
+                                .text_color(t.accent)
+                                .text_xs()
+                                .font_weight(FontWeight::BOLD)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(initial),
+                        )
+                        .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(who))
                         .child(
                             div()
                                 .flex_1()
                                 .text_sm()
-                                .text_color(t.muted)
-                                .child(format!("From {} at {when}", actor_name(&p.change.actor))),
+                                .text_color(t.subtle)
+                                .child(format!("proposed at {when}")),
                         )
                         .child(
-                            button_owned(&t, format!("reject-{}", id.0), "Reject").on_click(
+                            ui::button(&t, format!("reject-{}", id.0), "Reject", None).on_click(
                                 cx.listener(move |this, _, _, cx| this.decide(Some(id), false, cx)),
                             ),
                         )
                         .child(
-                            button_owned(&t, format!("accept-{}", id.0), "Accept")
-                                .bg(t.accent)
-                                .text_color(t.on_accent)
+                            ui::primary_button(&t, format!("accept-{}", id.0), "Accept", None)
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.decide(Some(id), true, cx)
                                 })),
                         ),
                 )
-                .children(
-                    p.summary
-                        .iter()
-                        .map(|line| div().text_sm().child(line.clone())),
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .py(px(6.))
+                        .children(p.summary.iter().map(|line| {
+                            div()
+                                .mx(px(16.))
+                                .my(px(4.))
+                                .px(px(12.))
+                                .py(px(8.))
+                                .border_l_2()
+                                .border_color(edge)
+                                .bg(t.added_bg)
+                                .text_sm()
+                                .child(line.clone())
+                        })),
                 )
         });
+        let waiting = self.proposals.len();
         div()
             .flex()
             .flex_col()
             .flex_1()
-            .p_6()
-            .gap_3()
+            .min_w_0()
+            .px(px(40.))
+            .pt(px(28.))
+            .gap(px(18.))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap_3()
                     .child(
-                        button(&t, "back", "← Decks (Esc)")
-                            .on_click(cx.listener(|this, _, _, cx| this.back_to_decks(cx))),
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_xl()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child("Proposals"),
+                            )
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(t.muted)
+                                    .child("Changes your agents suggested. Nothing changes until you accept."),
+                            ),
                     )
-                    .child(div().flex_1().text_xl().child("Proposed by agents"))
-                    .when(self.proposals.len() > 1, |el| {
+                    .when(waiting > 1, |el| {
                         el.child(
-                            button(&t, "accept-all", "Accept all (A)")
-                                .bg(t.accent)
-                                .text_color(t.on_accent)
-                                .on_click(
-                                    cx.listener(|this, _, _, cx| this.decide(None, true, cx)),
-                                ),
+                            ui::primary_button(
+                                &t,
+                                "accept-all",
+                                format!("Accept all {waiting}"),
+                                Some("A"),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.decide(None, true, cx))),
                         )
                     }),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(t.muted)
-                    .child("Nothing changes in your collection until you accept."),
             )
             .child(
                 div()
                     .id("proposal-list")
                     .flex()
                     .flex_col()
-                    .gap_3()
+                    .gap(px(14.))
                     .flex_1()
-                    .overflow_scroll()
-                    .children(items),
+                    .overflow_y_scroll()
+                    .children(items)
+                    .when(waiting == 0, |el| {
+                        el.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .p(px(28.))
+                                .rounded(px(RADIUS_LG))
+                                .bg(t.surface)
+                                .child(
+                                    div()
+                                        .text_lg()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child("No proposals waiting"),
+                                )
+                                .child(div().text_sm().text_color(t.muted).child(
+                                    "When an agent connected through `nexti mcp` adds or edits notes, its changes wait here for your OK.",
+                                )),
+                        )
+                    }),
             )
-            .when(self.proposals.is_empty(), |el| {
-                el.child(div().text_color(t.muted).child("No proposals waiting."))
-            })
     }
 }
 
