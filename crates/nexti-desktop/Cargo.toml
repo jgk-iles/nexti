@@ -13,8 +13,17 @@ nexti-core.workspace = true
 # Official gpui crate (0.2.2) is frozen and no longer builds; Zed is moving GPUI
 # to its own repo. Until a new crates.io release, pin the Zed monorepo.
 gpui = { git = "https://github.com/zed-industries/zed", rev = "344bcda06a42124147911e689684d48a8853ef6b" }
-gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "344bcda06a42124147911e689684d48a8853ef6b" }
+# Linux display backends are off by default in the Zed workspace; without them
+# the app silently runs headless on Linux.
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "344bcda06a42124147911e689684d48a8853ef6b", features = ["x11", "wayland"] }
 
 [[bin]]
 name = "nexti"
 path = "src/main.rs"
+
+# D3 spike (#3): card area as a system webview. Dev-only until the decision lands.
+[dev-dependencies]
+wry = "0.58"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+gtk = "0.19"
