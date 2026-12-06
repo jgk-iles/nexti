@@ -12,6 +12,7 @@ repository.workspace = true
 nexti-core.workspace = true
 nexti-store.workspace = true
 nexti-import.workspace = true
+nexti-acp.workspace = true
 anyhow.workspace = true
 directories.workspace = true
 time = { workspace = true, features = ["local-offset"] }

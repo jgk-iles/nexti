@@ -4,6 +4,7 @@
 //! the same core operations the CLI, REST and MCP use.
 
 mod card_view;
+mod pairing;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -23,6 +24,7 @@ use nexti_store::{Collection, DeckSummary, Proposal, StudyCard};
 use time::{OffsetDateTime, UtcOffset};
 
 use card_view::{CardView, FromWeb};
+use pairing::PairState;
 
 const BG: u32 = 0x111318;
 const PANEL: u32 = 0x1a1d24;
@@ -37,6 +39,7 @@ enum Screen {
     Decks,
     Study(Box<Study>),
     Proposals,
+    Pair,
 }
 
 struct Study {
@@ -59,6 +62,7 @@ struct Nexti {
     card_bounds: Rc<RefCell<Bounds<Pixels>>>,
     proposals: Vec<Proposal>,
     data_version: i64,
+    pairing: PairState,
 }
 
 impl Nexti {
@@ -129,7 +133,7 @@ impl Nexti {
             None => format!("Rejected {} proposal(s)", ids.len()).into(),
         });
         self.refresh_decks();
-        if self.proposals.is_empty() {
+        if self.proposals.is_empty() && matches!(self.screen, Screen::Proposals) {
             self.screen = Screen::Decks;
         }
         cx.notify();
@@ -319,6 +323,7 @@ impl Nexti {
             "escape" | "Escape" if !matches!(self.screen, Screen::Decks) => self.back_to_decks(cx),
             "i" if !studying => self.import(cx),
             "p" if !studying => self.open_proposals(cx),
+            "c" if matches!(self.screen, Screen::Decks) => self.open_pairing(cx),
             "a" if matches!(self.screen, Screen::Proposals) => self.decide(None, true, cx),
             _ => {}
         }
@@ -402,6 +407,11 @@ impl Nexti {
                             .on_click(cx.listener(|this, _, _, cx| this.open_proposals(cx))),
                         )
                     })
+                    .child(
+                        button("pair", "Pair with an agent (C)")
+                            .mr_2()
+                            .on_click(cx.listener(|this, _, _, cx| this.open_pairing(cx))),
+                    )
                     .child(
                         button("import", "Import Anki deck… (I)")
                             .on_click(cx.listener(|this, _, _, cx| this.import(cx))),
@@ -706,11 +716,15 @@ impl Render for Nexti {
             Screen::Decks => self.render_decks(cx).into_any_element(),
             Screen::Study(_) => self.render_study(cx).into_any_element(),
             Screen::Proposals => self.render_proposals(cx).into_any_element(),
+            Screen::Pair => self.render_pairing(cx).into_any_element(),
         };
         let notice = self.notice.clone();
         div()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, _window, cx| {
+                if matches!(this.screen, Screen::Pair) && this.pair_key(&e.keystroke, cx) {
+                    return;
+                }
                 let key = e.keystroke.key.clone();
                 let secondary = e.keystroke.modifiers.secondary(cx);
                 this.handle_key(&key, secondary, cx);
@@ -835,6 +849,7 @@ fn main() -> Result<()> {
                         card_bounds: Rc::default(),
                         proposals: Vec::new(),
                         data_version: 0,
+                        pairing: PairState::default(),
                     };
                     app.refresh_decks();
                     app
@@ -859,8 +874,11 @@ fn main() -> Result<()> {
                             let alive = cx.update(|_window, cx| {
                                 weak.update(cx, |this, cx| {
                                     this.poll_web(cx);
-                                    // About every 1.5s, look for agents' writes.
-                                    if tick.is_multiple_of(200) {
+                                    this.poll_pairing(cx);
+                                    // About every 1.5s (0.2s while pairing),
+                                    // look for agents' writes.
+                                    let every = if this.pairing.active() { 25 } else { 200 };
+                                    if tick.is_multiple_of(every) {
                                         this.poll_collection(cx);
                                     }
                                 })

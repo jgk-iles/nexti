@@ -33,6 +33,8 @@ they turned on Auto mode for you. Tell the user when proposals are waiting. Cloz
 #[derive(Clone)]
 pub struct NextiMcp {
     collection: PathBuf,
+    agent_name: Option<String>,
+    via: AgentChannel,
     tool_router: ToolRouter<Self>,
 }
 
@@ -122,9 +124,11 @@ fn parse_id(s: &str) -> Result<uuid::Uuid, String> {
 
 #[tool_router]
 impl NextiMcp {
-    pub fn new(collection: PathBuf) -> Self {
+    pub fn new(collection: PathBuf, agent_name: Option<String>, via: AgentChannel) -> Self {
         Self {
             collection,
+            agent_name,
+            via,
             tool_router: Self::tool_router(),
         }
     }
@@ -134,7 +138,13 @@ impl NextiMcp {
             .map_err(|e| format!("could not open the collection: {e}"))
     }
 
-    fn actor(client: &Peer<RoleServer>) -> Actor {
+    fn actor(&self, client: &Peer<RoleServer>) -> Actor {
+        if let Some(name) = &self.agent_name {
+            return Actor::Agent {
+                name: name.clone(),
+                via: self.via,
+            };
+        }
         let name = client
             .peer_info()
             .map(|i| {
@@ -147,7 +157,7 @@ impl NextiMcp {
             .unwrap_or_else(|| "MCP agent".into());
         Actor::Agent {
             name,
-            via: AgentChannel::Mcp,
+            via: self.via,
         }
     }
 
@@ -331,7 +341,7 @@ impl NextiMcp {
     ) -> Result<String, String> {
         let change = ChangeSet {
             id: ChangeId::new(),
-            actor: Self::actor(client),
+            actor: self.actor(client),
             ops,
             idempotency_key,
         };
@@ -373,12 +383,16 @@ impl ServerHandler for NextiMcp {
     }
 }
 
-pub fn serve(collection: PathBuf) -> anyhow::Result<()> {
+pub fn serve(
+    collection: PathBuf,
+    agent_name: Option<String>,
+    via: AgentChannel,
+) -> anyhow::Result<()> {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
         .block_on(async {
-            let server = NextiMcp::new(collection)
+            let server = NextiMcp::new(collection, agent_name, via)
                 .serve(rmcp::transport::stdio())
                 .await?;
             server.waiting().await?;

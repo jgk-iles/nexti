@@ -10,6 +10,7 @@ use nexti_import::{ImportOptions, import_package};
 use nexti_store::{Collection, Store, media_dir_for};
 
 mod mcp;
+mod test_agent;
 
 #[derive(Parser)]
 #[command(
@@ -45,7 +46,19 @@ enum Command {
     Decks,
     /// Run a local MCP server on stdin/stdout, for Claude and other agents.
     /// Their changes arrive as proposals you accept.
-    Mcp,
+    Mcp {
+        /// Name to record on the agent's proposals (default: the name the
+        /// MCP client reports).
+        #[arg(long)]
+        agent: Option<String>,
+        /// How the agent is connected: mcp (default) or acp (pairing in
+        /// the app, which launches this server for its agent).
+        #[arg(long, default_value = "mcp")]
+        via: String,
+    },
+    /// A scripted ACP agent for testing the pairing panel.
+    #[command(hide = true)]
+    AcpTestAgent,
     /// List changes agents proposed, or accept/reject them.
     Proposals {
         #[command(subcommand)]
@@ -72,6 +85,10 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> Result<()> {
+    if matches!(cli.command, Command::AcpTestAgent) {
+        test_agent::run();
+        return Ok(());
+    }
     let collection = match cli.collection {
         Some(path) => path,
         None => default_collection()?,
@@ -121,7 +138,15 @@ fn run(cli: Cli) -> Result<()> {
                 println!("{label:<40} {:>5} {:>5} {:>5}", c.new, c.learning, c.review);
             }
         }
-        Command::Mcp => mcp::serve(collection)?,
+        Command::AcpTestAgent => unreachable!(),
+        Command::Mcp { agent, via } => {
+            let via = match via.as_str() {
+                "acp" => nexti_core::AgentChannel::Acp,
+                "mcp" => nexti_core::AgentChannel::Mcp,
+                other => anyhow::bail!("--via must be mcp or acp, not {other:?}"),
+            };
+            mcp::serve(collection, agent, via)?
+        }
         Command::Proposals { action } => {
             let mut col = Collection::open(&collection)
                 .with_context(|| format!("opening collection {}", collection.display()))?;

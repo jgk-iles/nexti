@@ -1,0 +1,13 @@
+[package]
+name = "nexti-acp"
+description = "Agent Client Protocol client: pair with the user's own coding agent (Claude, Gemini, ...) inside Nexti."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+agent-client-protocol-schema.workspace = true
+serde_json.workspace = true

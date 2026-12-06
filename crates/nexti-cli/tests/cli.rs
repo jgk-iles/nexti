@@ -197,3 +197,98 @@ fn mcp_agent_proposes_and_user_accepts() {
     assert!(run(&["proposals", "accept", "all"]).contains("Accepted 1"));
     assert!(run(&["proposals"]).contains("No proposals waiting"));
 }
+
+/// ACP pairing end to end: Nexti (the client) launches an agent, hands it
+/// `nexti mcp` as a tool server, the agent asks permission, then proposes a
+/// card through the MCP server. The proposal is recorded as coming from the
+/// agent over ACP.
+#[test]
+fn acp_pairing_agent_proposes_through_nexti_tools() {
+    use nexti_acp::{AgentSpec, Event, NextiTools, Pairing};
+    use std::time::Duration;
+
+    let dir = tempfile::tempdir().unwrap();
+    let collection = dir.path().join("collection.nexti");
+    let ok = nexti()
+        .arg("--collection")
+        .arg(&collection)
+        .arg("import")
+        .arg(fixture("sample-modern.apkg"))
+        .output()
+        .unwrap();
+    assert!(ok.status.success());
+
+    let bin = env!("CARGO_BIN_EXE_nexti");
+    let spec = AgentSpec {
+        name: "Test agent".into(),
+        command: bin.into(),
+        args: vec!["acp-test-agent".into()],
+        env: vec![],
+    };
+    let tools = NextiTools {
+        command: bin.into(),
+        collection: collection.clone(),
+    };
+    let (pairing, rx) = Pairing::start(&spec, dir.path(), Some(&tools)).unwrap();
+    let next = || rx.recv_timeout(Duration::from_secs(30)).expect("event");
+    assert_eq!(
+        next(),
+        Event::Ready {
+            agent: "Test agent".into()
+        }
+    );
+
+    pairing.prompt("Make a card about mitochondria");
+    let mut text = String::new();
+    let mut tool_states = Vec::new();
+    loop {
+        match next() {
+            Event::Text(t) => text.push_str(&t),
+            Event::Tool { status, title, .. } => {
+                assert_eq!(title, "Propose a card");
+                tool_states.push(status);
+            }
+            Event::Permission(req) => {
+                assert_eq!(req.title, "Propose a card");
+                let allow = req.choices.iter().find(|c| c.kind == "allow_once").unwrap();
+                pairing.answer_permission(req.id, Some(&allow.option_id));
+            }
+            Event::TurnEnded(reason) => {
+                assert_eq!(reason, "end_turn");
+                break;
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+    assert!(
+        text.contains("You said: Make a card about mitochondria"),
+        "{text}"
+    );
+    // The first message carries Nexti's context ahead of the user's words.
+    assert!(text.contains("context blocks: 1"), "{text}");
+    assert!(text.contains("\"nexti\""), "{text}");
+    assert!(text.contains("\"status\": \"proposed\""), "{text}");
+    assert_eq!(tool_states, ["pending", "completed"]);
+
+    // Rejecting permission makes the tool fail and proposes nothing.
+    pairing.prompt("Another card please");
+    loop {
+        match next() {
+            Event::Permission(req) => pairing.answer_permission(req.id, Some("reject")),
+            Event::Tool { status, .. } if status != "pending" => assert_eq!(status, "failed"),
+            Event::TurnEnded(_) => break,
+            _ => {}
+        }
+    }
+    drop(pairing);
+
+    let out = nexti()
+        .arg("--collection")
+        .arg(&collection)
+        .arg("proposals")
+        .output()
+        .unwrap();
+    let list = String::from_utf8(out.stdout).unwrap();
+    assert!(list.contains("from Test agent"), "{list}");
+    assert_eq!(list.matches("Add to").count(), 1, "{list}");
+}
