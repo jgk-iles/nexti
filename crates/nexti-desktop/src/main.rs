@@ -771,9 +771,24 @@ fn prefer_xwayland() {
     }
 }
 
+/// WebKitGTK's DMA-BUF renderer fails on some GPU drivers (notably NVIDIA's,
+/// which logs "Failed to create GBM buffer" and leaves the card area black).
+/// Cards are light HTML, so the older shared-memory path costs nothing
+/// noticeable; use it unless the user has chosen otherwise.
+#[cfg(target_os = "linux")]
+fn safe_webkit_renderer() {
+    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        // SAFETY: called first thing in main, before any other thread exists.
+        unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
+    }
+}
+
 fn main() -> Result<()> {
     #[cfg(target_os = "linux")]
-    prefer_xwayland();
+    {
+        prefer_xwayland();
+        safe_webkit_renderer();
+    }
     // Read the local UTC offset before any threads start (the `time` crate
     // refuses afterwards on some platforms).
     let offset = UtcOffset::current_local_offset().unwrap_or(UtcOffset::UTC);

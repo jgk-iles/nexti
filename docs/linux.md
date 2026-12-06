@@ -55,4 +55,8 @@ Display → Legacy applications (X11) → "Apply scaling themselves" makes it sh
 
 - Blank or black window: check Vulkan with `vulkaninfo --summary` (package `vulkan-tools`).
 - `card webview unavailable` in the terminal: WebKitGTK 4.1 is missing.
+- Black card area with `Failed to create GBM buffer` in the terminal: WebKitGTK's DMA-BUF
+  renderer and the GPU driver (often NVIDIA) disagree. Nexti sets
+  `WEBKIT_DISABLE_DMABUF_RENDERER=1` itself unless you set it; if cards are still blank, try
+  `WEBKIT_DISABLE_COMPOSITING_MODE=1` as well.
 - Run from a terminal to see errors: `cargo run -p nexti-desktop`.
