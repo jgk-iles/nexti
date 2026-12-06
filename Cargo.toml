@@ -15,7 +15,8 @@ version = "0.0.1"
 edition = "2024"
 rust-version = "1.100"
 publish = false
-# License is not chosen yet (see docs/build-plan.md, decision D1).
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/jgk-iles/nexti"
 
 [workspace.dependencies]
 nexti-core = { path = "crates/nexti-core" }

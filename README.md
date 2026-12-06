@@ -44,6 +44,6 @@ This repository is built to be worked on by coding agents as well as people. See
 
 ## License
 
-Not chosen yet. Nexti will be open source; the license is an open decision in the build plan.
+Nexti is free software, licensed under the [GNU Affero General Public License v3.0 or later](LICENSE). If you run a modified version as a network service, the AGPL requires you to offer its source to your users.
 
 Nexti is an independent project and is not affiliated with Anki or Ankitects. "Anki" is a trademark of its owners.
