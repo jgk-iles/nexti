@@ -204,8 +204,13 @@ pub fn preview(
 ) -> [(Rating, Duration); 4] {
     [Rating::Again, Rating::Hard, Rating::Good, Rating::Easy].map(|r| {
         let a = answer(card, r, config, clock, now, Actor::User, 0);
-        let due = a.card.due.unwrap_or(now);
-        (r, due - now)
+        // Review intervals are whole days (due at a day's start, which may be
+        // only hours away); show them as days, like Anki.
+        let shown = match a.card.state {
+            CardState::Review => Duration::days(a.card.interval_days as i64),
+            _ => a.card.due.unwrap_or(now) - now,
+        };
+        (r, shown)
     })
 }
 

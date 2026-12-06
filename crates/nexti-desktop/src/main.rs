@@ -1,52 +1,643 @@
-//! Nexti desktop (GPUI). Main MVP client: study, browse, edit, and pair with
-//! your own agent over ACP. Works fully local with no account.
+//! Nexti desktop (GPUI). Main MVP client: deck list, study, import; later
+//! browse, edit, and pairing with your own agent over ACP. Works fully local
+//! with no account. Everything here goes through `nexti_store::Collection`,
+//! the same core operations the CLI, REST and MCP use.
 
+mod card_view;
+
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use anyhow::{Context as _, Result};
 use gpui::{
-    App, Bounds, Context, SharedString, Window, WindowBounds, WindowOptions, div, prelude::*, px,
-    rgb, size,
+    App, Bounds, Context, FocusHandle, Hsla, KeyDownEvent, PathPromptOptions, Pixels, SharedString,
+    Window, WindowBounds, WindowOptions, canvas, div, prelude::*, px, rgb, size,
 };
 use gpui_platform::application;
+use nexti_core::study::DayClock;
+use nexti_core::{Actor, DeckId, Rating};
+use nexti_import::{ImportOptions, import_package};
+use nexti_store::{Collection, DeckSummary, StudyCard};
+use time::{OffsetDateTime, UtcOffset};
 
-struct Home {
-    title: SharedString,
+use card_view::{CardView, FromWeb};
+
+const BG: u32 = 0x111318;
+const PANEL: u32 = 0x1a1d24;
+const BORDER: u32 = 0x2a2d36;
+const TEXT: u32 = 0xe8e8ea;
+const MUTED: u32 = 0x9a9aa2;
+const NEW: u32 = 0x6ea8fe;
+const LEARN: u32 = 0xf08c7a;
+const DUE: u32 = 0x7ad49a;
+
+enum Screen {
+    Decks,
+    Study(Box<Study>),
 }
 
-impl Render for Home {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+struct Study {
+    deck: DeckId,
+    deck_name: String,
+    current: Option<StudyCard>,
+    answer_shown: bool,
+    shown_at: Instant,
+}
+
+struct Nexti {
+    col: Collection,
+    collection_path: PathBuf,
+    screen: Screen,
+    decks: Vec<DeckSummary>,
+    card_view: Option<Rc<CardView>>,
+    web_ready: bool,
+    focus: FocusHandle,
+    notice: Option<SharedString>,
+    card_bounds: Rc<RefCell<Bounds<Pixels>>>,
+}
+
+impl Nexti {
+    fn now() -> OffsetDateTime {
+        OffsetDateTime::now_utc()
+    }
+
+    fn refresh_decks(&mut self) {
+        match self.col.deck_list(Self::now()) {
+            Ok(d) => self.decks = d,
+            Err(e) => self.notice = Some(format!("Could not read decks: {e}").into()),
+        }
+    }
+
+    fn open_deck(&mut self, deck: DeckId, cx: &mut Context<Self>) {
+        let deck_name = self
+            .decks
+            .iter()
+            .find(|d| d.id == deck)
+            .map(|d| d.name.clone())
+            .unwrap_or_default();
+        self.screen = Screen::Study(Box::new(Study {
+            deck,
+            deck_name,
+            current: None,
+            answer_shown: false,
+            shown_at: Instant::now(),
+        }));
+        self.load_next(cx);
+    }
+
+    fn back_to_decks(&mut self, cx: &mut Context<Self>) {
+        self.screen = Screen::Decks;
+        if let Some(v) = &self.card_view {
+            v.clear();
+            v.set_visible(false);
+        }
+        self.refresh_decks();
+        cx.notify();
+    }
+
+    fn load_next(&mut self, cx: &mut Context<Self>) {
+        let Screen::Study(study) = &mut self.screen else {
+            return;
+        };
+        match self.col.next_card(study.deck, Self::now()) {
+            Ok(next) => {
+                study.current = next;
+                study.answer_shown = false;
+                study.shown_at = Instant::now();
+            }
+            Err(e) => self.notice = Some(format!("Could not load the next card: {e}").into()),
+        }
+        self.show_card();
+        cx.notify();
+    }
+
+    /// Push the current side of the current card into the webview.
+    fn show_card(&self) {
+        let Some(view) = &self.card_view else { return };
+        match &self.screen {
+            Screen::Study(study) if study.current.is_some() => {
+                let card = study.current.as_ref().expect("checked");
+                let answer_shown = &study.answer_shown;
+                view.set_visible(true);
+                if self.web_ready {
+                    let html = if *answer_shown {
+                        &card.rendered.answer
+                    } else {
+                        &card.rendered.question
+                    };
+                    view.show(&card.rendered.css, html, card.card.ordinal);
+                }
+            }
+            _ => {
+                view.set_visible(false);
+            }
+        }
+    }
+
+    fn reveal(&mut self, cx: &mut Context<Self>) {
+        if let Screen::Study(study) = &mut self.screen
+            && study.current.is_some()
+            && !study.answer_shown
+        {
+            study.answer_shown = true;
+            self.show_card();
+            cx.notify();
+        }
+    }
+
+    fn rate(&mut self, rating: Rating, cx: &mut Context<Self>) {
+        let Screen::Study(study) = &self.screen else {
+            return;
+        };
+        let (Some(card), true) = (&study.current, study.answer_shown) else {
+            return;
+        };
+        let taken = study
+            .shown_at
+            .elapsed()
+            .min(Duration::from_secs(60))
+            .as_millis() as u32;
+        if let Err(e) = self
+            .col
+            .answer(card.card.id, rating, Self::now(), Actor::User, taken)
+        {
+            self.notice = Some(format!("Could not save the answer: {e}").into());
+        }
+        self.load_next(cx);
+    }
+
+    fn undo(&mut self, cx: &mut Context<Self>) {
+        match self.col.undo_last_answer() {
+            Ok(Some(_)) => {
+                self.notice = Some("Undid the last answer".into());
+                if matches!(self.screen, Screen::Study(_)) {
+                    self.load_next(cx);
+                } else {
+                    self.refresh_decks();
+                }
+            }
+            Ok(None) => self.notice = Some("Nothing to undo".into()),
+            Err(e) => self.notice = Some(format!("Undo failed: {e}").into()),
+        }
+        cx.notify();
+    }
+
+    fn import(&mut self, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Import".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            this.update(cx, |this, cx| this.import_path(path, cx)).ok();
+        })
+        .detach();
+    }
+
+    fn import_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let media = self.col.media_dir().to_owned();
+        let result = import_package(
+            &path,
+            self.col.store_mut(),
+            &media,
+            ImportOptions::default(),
+        );
+        self.notice = Some(match result {
+            Ok(r) => {
+                let c = &r.counts;
+                let mut s = format!(
+                    "Imported {}: {} notes, {} cards, {} reviews, {} media files.",
+                    r.source,
+                    c.notes.imported,
+                    c.cards.imported,
+                    c.reviews.imported,
+                    c.media.imported
+                );
+                let skipped: usize = r.skipped.iter().map(|i| i.count).sum();
+                if skipped > 0 {
+                    s.push_str(&format!(" {skipped} items skipped (run `nexti import --dry-run` for the full report)."));
+                }
+                s.into()
+            }
+            Err(e) => format!("Import failed: {e:#}").into(),
+        });
+        self.refresh_decks();
+        cx.notify();
+    }
+
+    fn handle_key(&mut self, key: &str, mods_secondary: bool, cx: &mut Context<Self>) {
+        let studying = matches!(self.screen, Screen::Study(_));
+        match key {
+            "z" if mods_secondary => self.undo(cx),
+            "u" if studying => self.undo(cx),
+            " " | "space" | "enter" | "Enter" => {
+                let shown = matches!(&self.screen, Screen::Study(s) if s.answer_shown);
+                if shown {
+                    self.rate(Rating::Good, cx);
+                } else {
+                    self.reveal(cx);
+                }
+            }
+            "1" => self.rate(Rating::Again, cx),
+            "2" => self.rate(Rating::Hard, cx),
+            "3" => self.rate(Rating::Good, cx),
+            "4" => self.rate(Rating::Easy, cx),
+            "escape" | "Escape" if studying => self.back_to_decks(cx),
+            "i" if !studying => self.import(cx),
+            _ => {}
+        }
+    }
+
+    fn poll_web(&mut self, cx: &mut Context<Self>) {
+        let Some(view) = self.card_view.clone() else {
+            return;
+        };
+        while let Ok(msg) = view.rx.try_recv() {
+            match msg {
+                FromWeb::Ready => {
+                    self.web_ready = true;
+                    self.show_card();
+                }
+                FromWeb::Key(k) => {
+                    let key = match k.as_str() {
+                        " " => "space".to_string(),
+                        other => other.to_string(),
+                    };
+                    self.handle_key(&key, false, cx);
+                }
+            }
+        }
+    }
+
+    fn render_decks(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let rows = self.decks.iter().map(|d| {
+            let id = d.id;
+            let name = d.name.rsplit("::").next().unwrap_or(&d.name).to_string();
+            let c = d.counts;
+            let count = |n: u32, color: u32| {
+                div()
+                    .w(px(56.))
+                    .text_right()
+                    .text_color(if n == 0 { rgb(0x4a4d56) } else { rgb(color) })
+                    .child(n.to_string())
+            };
+            div()
+                .id(SharedString::from(format!("deck-{id}")))
+                .flex()
+                .items_center()
+                .px_4()
+                .py_2()
+                .rounded_md()
+                .cursor_pointer()
+                .hover(|s| s.bg(rgb(PANEL)))
+                .on_click(cx.listener(move |this, _, _, cx| this.open_deck(id, cx)))
+                .child(
+                    div()
+                        .flex_1()
+                        .pl(px(20. * d.depth as f32))
+                        .truncate()
+                        .child(name),
+                )
+                .child(count(c.new, NEW))
+                .child(count(c.learning, LEARN))
+                .child(count(c.review, DUE))
+        });
+
+        let empty = self.decks.is_empty();
         div()
             .flex()
             .flex_col()
-            .size_full()
-            .justify_center()
-            .items_center()
+            .flex_1()
+            .p_6()
             .gap_2()
-            .bg(rgb(0x111318))
-            .text_color(rgb(0xe8e8ea))
-            .child(div().text_xl().child(self.title.clone()))
             .child(
                 div()
-                    .text_sm()
-                    .text_color(rgb(0x9a9aa2))
-                    .child("Nothing due. Import a deck to begin."),
+                    .flex()
+                    .items_center()
+                    .child(div().flex_1().text_xl().child("Decks"))
+                    .child(
+                        button("import", "Import Anki deck… (I)")
+                            .on_click(cx.listener(|this, _, _, cx| this.import(cx))),
+                    ),
+            )
+            .when(!empty, |el| {
+                el.child(
+                    div()
+                        .flex()
+                        .px_4()
+                        .text_xs()
+                        .text_color(rgb(MUTED))
+                        .child(div().flex_1())
+                        .child(div().w(px(56.)).text_right().child("New"))
+                        .child(div().w(px(56.)).text_right().child("Learn"))
+                        .child(div().w(px(56.)).text_right().child("Due")),
+                )
+            })
+            .child(
+                div()
+                    .id("deck-list")
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .overflow_scroll()
+                    .children(rows),
+            )
+            .when(empty, |el| {
+                el.child(
+                    div()
+                        .text_color(rgb(MUTED))
+                        .child("No decks yet. Import an Anki .apkg or .colpkg to begin."),
+                )
+            })
+    }
+
+    fn render_study(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let Screen::Study(study) = &self.screen else {
+            unreachable!()
+        };
+        let card_bounds = self.card_bounds.clone();
+        let view = self.card_view.clone();
+        let header = div()
+            .flex()
+            .items_center()
+            .gap_4()
+            .px_6()
+            .py_3()
+            .border_b_1()
+            .border_color(rgb(BORDER))
+            .child(
+                button("back", "← Decks (Esc)")
+                    .on_click(cx.listener(|this, _, _, cx| this.back_to_decks(cx))),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .truncate()
+                    .child(study.deck_name.replace("::", " › ")),
+            )
+            .when_some(study.current.as_ref(), |el, card| {
+                let c = card.counts;
+                el.child(div().text_color(rgb(NEW)).child(c.new.to_string()))
+                    .child(div().text_color(rgb(LEARN)).child(c.learning.to_string()))
+                    .child(div().text_color(rgb(DUE)).child(c.review.to_string()))
+            })
+            .child(
+                button("undo", "Undo (U)").on_click(cx.listener(|this, _, _, cx| this.undo(cx))),
+            );
+
+        let Some(card) = &study.current else {
+            return div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .child(header)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .items_center()
+                        .justify_center()
+                        .gap_2()
+                        .child(div().text_xl().child("Done for today"))
+                        .child(
+                            div()
+                                .text_color(rgb(MUTED))
+                                .child("Nothing else is due in this deck. Come back tomorrow."),
+                        ),
+                )
+                .into_any_element();
+        };
+
+        let footer = if study.answer_shown {
+            let buttons = card.intervals.iter().map(|(rating, interval)| {
+                let rating = *rating;
+                let (label, key, color) = match rating {
+                    Rating::Again => ("Again", "1", 0xe5534b),
+                    Rating::Hard => ("Hard", "2", 0xd29922),
+                    Rating::Good => ("Good", "3", 0x57ab5a),
+                    Rating::Easy => ("Easy", "4", 0x539bf5),
+                };
+                div()
+                    .id(SharedString::from(label))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .w(px(110.))
+                    .py_2()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(rgb(BORDER))
+                    .bg(rgb(PANEL))
+                    .cursor_pointer()
+                    .hover(|s| s.border_color(rgb(color)))
+                    .on_click(cx.listener(move |this, _, _, cx| this.rate(rating, cx)))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(MUTED))
+                            .child(interval.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_color(rgb(color))
+                            .child(format!("{label} ({key})")),
+                    )
+            });
+            div()
+                .flex()
+                .justify_center()
+                .gap_3()
+                .children(buttons)
+                .into_any_element()
+        } else {
+            div()
+                .flex()
+                .justify_center()
+                .child(
+                    button("show", "Show answer (Space)")
+                        .w(px(260.))
+                        .on_click(cx.listener(|this, _, _, cx| this.reveal(cx))),
+                )
+                .into_any_element()
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .child(header)
+            // Card area: GPUI lays it out; the webview is moved over it in prepaint.
+            .child(
+                div().flex_1().m_4().rounded_md().overflow_hidden().child(
+                    canvas(
+                        move |bounds, _window, _cx| {
+                            *card_bounds.borrow_mut() = bounds;
+                            if let Some(v) = &view {
+                                v.set_bounds(bounds);
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .size_full(),
+                ),
+            )
+            .child(div().pb_6().pt_2().child(footer))
+            .into_any_element()
+    }
+}
+
+fn button(id: &'static str, label: &'static str) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .flex()
+        .justify_center()
+        .px_4()
+        .py_2()
+        .rounded_md()
+        .bg(rgb(BORDER))
+        .text_sm()
+        .cursor_pointer()
+        .hover(|s| s.bg(rgb(0x363a45)))
+        .child(label)
+}
+
+impl Render for Nexti {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.poll_web(cx);
+        let body = match self.screen {
+            Screen::Decks => self.render_decks(cx).into_any_element(),
+            Screen::Study(_) => self.render_study(cx).into_any_element(),
+        };
+        let notice = self.notice.clone();
+        div()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, _window, cx| {
+                let key = e.keystroke.key.clone();
+                let secondary = e.keystroke.modifiers.secondary(cx);
+                this.handle_key(&key, secondary, cx);
+            }))
+            .flex()
+            .flex_col()
+            .size_full()
+            .bg(rgb(BG))
+            .text_color(rgb(TEXT))
+            .child(body)
+            .child(
+                div()
+                    .flex()
+                    .px_6()
+                    .py_1()
+                    .border_t_1()
+                    .border_color(rgb(BORDER))
+                    .text_xs()
+                    .text_color(Hsla::from(rgb(MUTED)))
+                    .child(div().flex_1().truncate().child(
+                        notice.unwrap_or_else(|| self.collection_path.display().to_string().into()),
+                    )),
             )
     }
 }
 
-fn main() {
-    application().run(|cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(960.), px(640.)), cx);
+fn collection_path() -> Result<PathBuf> {
+    if let Some(arg) = std::env::args_os().nth(1) {
+        return Ok(arg.into());
+    }
+    if let Some(path) = std::env::var_os("NEXTI_COLLECTION") {
+        return Ok(path.into());
+    }
+    let dirs = directories::ProjectDirs::from("", "", "nexti")
+        .context("no home folder; pass a collection path")?;
+    Ok(dirs.data_dir().join("collection.nexti"))
+}
+
+fn main() -> Result<()> {
+    // Read the local UTC offset before any threads start (the `time` crate
+    // refuses afterwards on some platforms).
+    let offset = UtcOffset::current_local_offset().unwrap_or(UtcOffset::UTC);
+    let path = collection_path()?;
+    if let Some(dir) = path.parent()
+        && !dir.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut col = Collection::open(&path).with_context(|| format!("opening {}", path.display()))?;
+    col.set_clock(DayClock {
+        offset,
+        rollover_hour: 4,
+    });
+
+    #[cfg(target_os = "linux")]
+    gtk::init().context("GTK is needed for WebKitGTK on Linux")?;
+
+    application().run(move |cx: &mut App| {
+        let bounds = Bounds::centered(None, size(px(1000.), px(720.)), cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..Default::default()
             },
-            |_, cx| {
-                cx.new(|_| Home {
-                    title: "Nexti".into(),
-                })
+            |window, cx| {
+                let card_view = match CardView::new(window, col.media_dir().to_owned()) {
+                    Ok(v) => Some(Rc::new(v)),
+                    Err(e) => {
+                        eprintln!("card webview unavailable: {e}");
+                        None
+                    }
+                };
+                let view = cx.new(|cx| {
+                    let mut app = Nexti {
+                        col,
+                        collection_path: path,
+                        screen: Screen::Decks,
+                        decks: Vec::new(),
+                        card_view,
+                        web_ready: false,
+                        focus: cx.focus_handle(),
+                        notice: None,
+                        card_bounds: Rc::default(),
+                    };
+                    app.refresh_decks();
+                    app
+                });
+                let focus = view.read(cx).focus.clone();
+                focus.focus(window, cx);
+
+                // Drain webview messages (and pump GTK on Linux) about once a frame.
+                let weak = view.downgrade();
+                window
+                    .spawn(cx, async move |cx| {
+                        loop {
+                            cx.background_executor()
+                                .timer(Duration::from_millis(8))
+                                .await;
+                            #[cfg(target_os = "linux")]
+                            while gtk::events_pending() {
+                                gtk::main_iteration_do(false);
+                            }
+                            let alive = cx.update(|_window, cx| {
+                                weak.update(cx, |this, cx| this.poll_web(cx)).is_ok()
+                            });
+                            if !matches!(alive, Ok(true)) {
+                                break;
+                            }
+                        }
+                    })
+                    .detach();
+                view
             },
         )
         .detach_and_log_err(cx);
         cx.activate(true);
     });
+    Ok(())
 }
