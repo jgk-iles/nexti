@@ -4,6 +4,7 @@
 //! the same core operations the CLI, REST and MCP use.
 
 mod card_view;
+mod pairing;
 mod theme;
 mod ui;
 
@@ -25,12 +26,14 @@ use nexti_store::{Collection, DeckSummary, Proposal, StudyCard};
 use time::{OffsetDateTime, UtcOffset};
 
 use card_view::{CardView, FromWeb};
+use pairing::PairState;
 use theme::{RADIUS_LG, RADIUS_MD, RADIUS_SM, Theme, UI_FONT};
 
 enum Screen {
     Decks,
     Study(Box<Study>),
     Proposals,
+    Pair,
 }
 
 struct Study {
@@ -55,6 +58,7 @@ struct Nexti {
     card_bounds: Rc<RefCell<Bounds<Pixels>>>,
     proposals: Vec<Proposal>,
     data_version: i64,
+    pairing: PairState,
     theme: Theme,
     /// Highlighted row in the deck list (keyboard selection).
     selected: usize,
@@ -131,7 +135,7 @@ impl Nexti {
             None => format!("Rejected {} proposal(s)", ids.len()).into(),
         });
         self.refresh_decks();
-        if self.proposals.is_empty() {
+        if self.proposals.is_empty() && matches!(self.screen, Screen::Proposals) {
             self.screen = Screen::Decks;
         }
         cx.notify();
@@ -334,6 +338,7 @@ impl Nexti {
             "escape" | "Escape" if !matches!(self.screen, Screen::Decks) => self.back_to_decks(cx),
             "i" if !studying => self.import(cx),
             "p" if !studying => self.open_proposals(cx),
+            "c" if matches!(self.screen, Screen::Decks) => self.open_pairing(cx),
             "a" if matches!(self.screen, Screen::Proposals) => self.decide(None, true, cx),
             _ => {}
         }
@@ -531,6 +536,10 @@ impl Nexti {
                     .gap_3()
                     .child(div().flex_1().text_xl().font_weight(FontWeight::SEMIBOLD).child("Decks"))
                     .child(
+                        ui::button(&t, "pair", "Pair with an agent", Some("C"))
+                            .on_click(cx.listener(|this, _, _, cx| this.open_pairing(cx))),
+                    )
+                    .child(
                         ui::button(&t, "import", "Import", Some("I"))
                             .on_click(cx.listener(|this, _, _, cx| this.import(cx))),
                     ),
@@ -609,6 +618,8 @@ impl Nexti {
                 .child(div().flex_1().child(label))
         };
         let on_decks = matches!(self.screen, Screen::Decks);
+        let on_proposals = matches!(self.screen, Screen::Proposals);
+        let on_pair = matches!(self.screen, Screen::Pair);
         let waiting = self.proposals.len();
         div()
             .flex()
@@ -648,11 +659,18 @@ impl Nexti {
                     .on_click(cx.listener(|this, _, _, cx| this.back_to_decks(cx))),
             )
             .child(
-                item("nav-proposals", "Proposals", !on_decks)
+                item("nav-proposals", "Proposals", on_proposals)
                     .when(waiting > 0, |el| {
                         el.child(ui::badge(waiting.to_string(), t.on_accent, t.accent))
                     })
                     .on_click(cx.listener(|this, _, _, cx| this.open_proposals(cx))),
+            )
+            .child(
+                item("nav-pair", "Pair with an agent", on_pair)
+                    .when(self.pairing.active(), |el| {
+                        el.child(ui::badge("on", t.on_accent, t.good))
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| this.open_pairing(cx))),
             )
             .child(div().flex_1())
             .child(
@@ -1043,6 +1061,7 @@ impl Render for Nexti {
             Screen::Decks => self.render_decks(cx).into_any_element(),
             Screen::Study(_) => self.render_study(cx).into_any_element(),
             Screen::Proposals => self.render_proposals(cx).into_any_element(),
+            Screen::Pair => self.render_pairing(cx).into_any_element(),
         };
         let note: SharedString = self
             .notice
@@ -1054,9 +1073,11 @@ impl Render for Nexti {
                 ("J K", "move"),
                 ("Enter", "study"),
                 ("P", "proposals"),
+                ("C", "pair"),
                 ("I", "import"),
             ],
             Screen::Proposals => &[("A", "accept all"), ("Esc", "back")],
+            Screen::Pair => &[("Enter", "send"), ("Esc", "stop / back")],
             Screen::Study(_) => &[],
         };
         let main = div()
@@ -1074,6 +1095,9 @@ impl Render for Nexti {
         div()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, _window, cx| {
+                if matches!(this.screen, Screen::Pair) && this.pair_key(&e.keystroke, cx) {
+                    return;
+                }
                 let key = e.keystroke.key.clone();
                 let secondary = e.keystroke.modifiers.secondary(cx);
                 this.handle_key(&key, secondary, cx);
@@ -1198,6 +1222,7 @@ fn main() -> Result<()> {
                         card_bounds: Rc::default(),
                         proposals: Vec::new(),
                         data_version: 0,
+                        pairing: PairState::default(),
                         theme: Theme::for_mode(mode),
                         selected: 0,
                     };
@@ -1224,8 +1249,11 @@ fn main() -> Result<()> {
                             let alive = cx.update(|_window, cx| {
                                 weak.update(cx, |this, cx| {
                                     this.poll_web(cx);
-                                    // About every 1.5s, look for agents' writes.
-                                    if tick.is_multiple_of(200) {
+                                    this.poll_pairing(cx);
+                                    // About every 1.5s (0.2s while pairing),
+                                    // look for agents' writes.
+                                    let every = if this.pairing.active() { 25 } else { 200 };
+                                    if tick.is_multiple_of(every) {
                                         this.poll_collection(cx);
                                     }
                                 })

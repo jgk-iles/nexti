@@ -22,6 +22,7 @@ crates/
   nexti-import    Anki .apkg / .colpkg import and export
   nexti-server    REST API (OpenAPI), remote MCP endpoint, sync
   nexti-cli       `nexti` command line: import, decks, local MCP server, proposals
+  nexti-acp       ACP client: launch the user's agent and pair with it
   nexti-desktop   GPUI desktop app: study, browse, edit, ACP pairing
 fixtures/
   public/         synthetic Anki packages used by the import tests
@@ -61,6 +62,16 @@ or in a JSON MCP config (Claude Desktop and others):
 ```
 
 Tools: `list_decks`, `list_note_types`, `search_notes`, `get_note`, `add_notes`, `update_note`, `preview_card`, `get_change`, `list_proposals`. Agents' writes don't touch the collection directly: they become proposals that you accept or reject in the desktop app (press **P**) or with `nexti proposals [accept|reject <id|all>]`. The app picks up new proposals while it's open.
+
+## Pairing with your own agent (ACP)
+
+In the desktop app, press **C** (or "Pair with an agent") to chat with your own agent while it writes cards. Nexti launches the agent over the [Agent Client Protocol](https://agentclientprotocol.com) and hands it Nexti's MCP tools, so whatever it adds shows up as proposals beside the chat for you to accept or reject. It runs on your computer under your own sign-in.
+
+- **Claude**: needs Node.js (`npx`) and a Claude Code sign-in (run `claude` once) or `ANTHROPIC_API_KEY`; uses `@agentclientprotocol/claude-agent-acp`.
+- **Gemini**: needs the `gemini` CLI.
+- **Any ACP agent**: set `NEXTI_ACP_AGENT="command args"`. `NEXTI_ACP_AGENT="nexti acp-test-agent"` is a scripted agent for trying the panel without an account.
+
+The `nexti` command must be installed (`cargo install --path crates/nexti-cli`) or sit next to the app, since the agent launches it as its tool server.
 
 ## Working on Nexti with agents
 

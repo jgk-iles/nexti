@@ -9,6 +9,7 @@ default-members = [
     "crates/nexti-import",
     "crates/nexti-server",
     "crates/nexti-cli",
+    "crates/nexti-acp",
 ]
 
 [workspace.package]
@@ -23,6 +24,7 @@ repository = "https://github.com/jgk-iles/nexti"
 nexti-core = { path = "crates/nexti-core" }
 nexti-store = { path = "crates/nexti-store" }
 nexti-import = { path = "crates/nexti-import" }
+nexti-acp = { path = "crates/nexti-acp" }
 
 anyhow = "1"
 thiserror = "2"
@@ -43,6 +45,7 @@ unicode-normalization = "0.1"
 clap = { version = "4", features = ["derive"] }
 rmcp = { version = "3", features = ["server", "macros", "transport-io"] }
 schemars = "1"
+agent-client-protocol-schema = "1.22"
 directories = "6"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal"] }
 axum = "0.8"
