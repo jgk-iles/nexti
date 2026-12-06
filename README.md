@@ -43,7 +43,7 @@ cargo run -p nexti-desktop     # desktop app: deck list, import, study; needs GP
 cargo run -p nexti-desktop -- path/to/collection.nexti   # open a specific collection
 ```
 
-GPUI is taken from a pinned Zed commit, because the `gpui` crate on crates.io (0.2.2) is frozen and no longer builds; we'll switch once Zed publishes the standalone crate. The desktop crate is left out of the default workspace members so headless builds and CI don't need windowing libraries. On Linux it needs the same system packages as Zed (see Zed's `script/linux`); on macOS it needs Xcode and the Metal toolchain.
+GPUI is taken from a pinned Zed commit, because the `gpui` crate on crates.io (0.2.2) is frozen and no longer builds; we'll switch once Zed publishes the standalone crate. The desktop crate is left out of the default workspace members so headless builds and CI don't need windowing libraries. On Linux see [docs/linux.md](docs/linux.md) for the packages (Arch/CachyOS and Ubuntu) and Wayland notes; on macOS it needs Xcode and the Metal toolchain.
 
 ## Letting an agent add cards (MCP)
 
