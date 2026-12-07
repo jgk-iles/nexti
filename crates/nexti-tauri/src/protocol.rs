@@ -50,7 +50,6 @@ body.nx-default ruby rt{font-size:.5em;color:var(--nx-muted)}
 </head><body class="card"><div id="qa"></div>
 <script>
 (() => {
-  let dark = false;
   // Play a side's sounds, videos and speech in order when it appears, as
   // Anki does. The core marks which ones are new on this side.
   let playToken = 0;
@@ -92,29 +91,49 @@ body.nx-default ruby rt{font-size:.5em;color:var(--nx-muted)}
     };
     next(0);
   }
-  function show(m) {
-    document.getElementById('nx-theme').textContent = m.vars;
-    dark = m.dark;
-    document.getElementById('nt-css').textContent = m.css;
-    const qa = document.getElementById('qa');
-    qa.innerHTML = m.html;
+  // Each update swaps only what changed, in one step: rewriting an unchanged
+  // stylesheet makes WebKit restyle (and can re-fetch its fonts), and a
+  // freshly inserted image paints blank until decoded, both of which show
+  // as a flash when the answer is revealed.
+  const qa = document.getElementById('qa');
+  const styles = {};
+  let seq = 0;
+  function setStyle(id, text) {
+    if (styles[id] === text) return;
+    styles[id] = text;
+    document.getElementById(id).textContent = text;
+  }
+  async function show(m) {
+    const mine = ++seq;
+    const next = document.createElement('div');
+    next.innerHTML = m.html;
+    const imgs = [...next.querySelectorAll('img')];
+    if (imgs.length) {
+      // Wait briefly for images to decode so they appear with the text.
+      await Promise.race([
+        Promise.all(imgs.map((i) => i.decode().catch(() => {}))),
+        new Promise((r) => setTimeout(r, 150)),
+      ]);
+      if (mine !== seq) return;
+    }
+    setStyle('nx-theme', m.vars);
+    setStyle('nt-css', m.css);
+    qa.replaceChildren(...next.childNodes);
     for (const old of qa.querySelectorAll('script')) {
       const s = document.createElement('script');
       for (const a of old.attributes) s.setAttribute(a.name, a.value);
       s.textContent = old.textContent;
       old.replaceWith(s);
     }
-    document.body.className = 'card card' + m.ord + (dark ? ' nightMode night_mode' : '') + (m.nexti ? ' nx-default' : '');
+    const cls = 'card card' + m.ord + (m.dark ? ' nightMode night_mode' : '') + (m.nexti ? ' nx-default' : '');
+    if (document.body.className !== cls) document.body.className = cls;
     window.scrollTo(0, 0);
     autoplay(qa);
   }
   window.addEventListener('message', (e) => {
     if (e.source !== window.parent || !e.data || typeof e.data !== 'object') return;
     if (e.data.type === 'show') show(e.data);
-    if (e.data.type === 'clear') {
-      stopMedia();
-      document.getElementById('qa').innerHTML = '';
-    }
+    if (e.data.type === 'clear') { seq++; stopMedia(); qa.replaceChildren(); }
   });
   // Keys pressed inside the card go back to the app, so study keys work
   // wherever focus is (typing into a card's own input is left alone).

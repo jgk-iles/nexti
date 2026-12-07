@@ -211,3 +211,31 @@ fn burying_siblings() {
             .all(|c| col.card(c.id).unwrap().queue == Queue::Active)
     );
 }
+
+#[test]
+fn anki_search_over_imported_collection() {
+    let (col, _media, now) = imported("sample-modern.apkg");
+    let count = |q: &str| col.search_cards(q, now).unwrap().len();
+    assert_eq!(count(""), 13);
+    assert_eq!(count("deck:Science"), count("deck:Science::Physics"));
+    assert_eq!(count("deck:Japanese::Vocab"), 6);
+    assert_eq!(count("is:suspended"), 1);
+    assert_eq!(count("deck:Japanese -is:suspended"), 5);
+    assert_eq!(count("is:new"), count("prop:reps=0"));
+    assert!(count("is:learn") >= 5);
+    assert_eq!(count("note:Cloze"), count("note:cloze"));
+    assert!(count("note:Cloze") >= 2);
+    assert_eq!(
+        count("note:Cloze card:1") + count("note:Cloze -card:1"),
+        count("note:Cloze")
+    );
+    assert_eq!(count("-flag:0"), 1);
+    assert_eq!(
+        count("deck:Science or deck:Japanese"),
+        count("deck:Science") + 6
+    );
+    assert!(count("rated:30") >= 1);
+    assert_eq!(count("rated:30"), count("introduced:30"));
+    assert_eq!(count("nosuchwordanywhere"), 0);
+    assert!(col.search_cards("(deck:Science", now).is_err());
+}

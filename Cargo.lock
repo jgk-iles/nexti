@@ -4372,6 +4372,7 @@ dependencies = [
  "fsrs",
  "hex",
  "math-core",
+ "regex",
  "serde",
  "sha1",
  "thiserror 2.0.21",
@@ -4392,6 +4393,7 @@ dependencies = [
  "nexti-core",
  "nexti-import",
  "nexti-store",
+ "pulldown-cmark",
  "time",
  "wry",
 ]

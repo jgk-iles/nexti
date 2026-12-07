@@ -4,6 +4,7 @@
 //! the same core operations the CLI, REST and MCP use.
 
 mod card_view;
+mod markdown;
 mod pairing;
 mod theme;
 mod ui;

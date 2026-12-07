@@ -24,7 +24,7 @@ use time::OffsetDateTime;
 
 const INSTRUCTIONS: &str = "Nexti is a spaced-repetition app (an Anki successor). \
 These tools work on the user's local collection. Call list_decks and list_note_types \
-before adding notes, and search_notes to avoid duplicates. Field names are case-sensitive. \
+before adding notes (add_notes creates the deck if it doesn't exist yet), and search_notes to avoid duplicates. Field names are case-sensitive. \
 Use preview_card to check how a note renders. add_notes and update_note do not change the \
 collection directly: they create a proposal the user reviews and accepts in Nexti, unless \
 they turned on Auto mode for you. Tell the user when proposals are waiting. Cloze notes use \
@@ -40,9 +40,9 @@ pub struct NextiMcp {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct SearchArgs {
-    /// Space-separated terms that must all match: `deck:Name` (includes
-    /// subdecks), `tag:name`, `note:Type`, or plain text matched against
-    /// field contents (case-insensitive). Empty lists everything.
+    /// Anki search syntax, e.g. `deck:Spanish tag:verbs -is:suspended`,
+    /// `front:*perro*`, `is:due`, `prop:lapses>3`, `rated:7:1`, `a or b`,
+    /// `-(x y)`. Empty lists everything. See the search_syntax tool.
     #[serde(default)]
     pub query: String,
     /// At most this many notes (default 50).
@@ -66,8 +66,15 @@ pub struct NewNote {
 }
 
 #[derive(Deserialize, JsonSchema)]
+pub struct CreateDeckArgs {
+    /// Full deck name, with `::` between levels, e.g. "Spanish::Restaurant".
+    pub name: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
 pub struct AddNotesArgs {
-    /// Full deck name, e.g. "Science::Physics".
+    /// Full deck name, e.g. "Science::Physics". A deck that doesn't exist
+    /// yet is proposed along with the notes.
     pub deck: String,
     /// Note type name, e.g. "Basic" or "Cloze".
     pub note_type: String,
@@ -198,13 +205,21 @@ impl NextiMcp {
         json(&out)
     }
 
-    #[tool(description = "Search notes. Returns ids, note type, decks, fields and tags.")]
+    #[tool(
+        description = "Search notes. Returns ids, note type, decks, fields and tags. To check for duplicates, search for the key words of each new card rather than listing a whole deck; to learn a deck's style, a limit of 5 to 10 is plenty."
+    )]
     async fn search_notes(&self, Parameters(a): Parameters<SearchArgs>) -> Result<String, String> {
         let col = self.open()?;
-        json(
-            &col.search_notes(&a.query, a.limit.unwrap_or(50))
-                .map_err(err)?,
-        )
+        // Compact JSON: results can be long, and agents read them whole.
+        let notes = col
+            .search_notes(&a.query, a.limit.unwrap_or(50))
+            .map_err(err)?;
+        serde_json::to_string(&notes).map_err(err)
+    }
+
+    #[tool(description = "The full search syntax accepted by search_notes.")]
+    async fn search_syntax(&self) -> String {
+        nexti_core::search::SYNTAX_HELP.to_owned()
     }
 
     #[tool(description = "Get one note by id.")]
@@ -214,7 +229,7 @@ impl NextiMcp {
     }
 
     #[tool(
-        description = "Add notes to a deck. Creates one proposal for all of them, which the user accepts in Nexti (applied at once if they enabled Auto mode for you). Returns the change id and status."
+        description = "Add notes to a deck. If the deck doesn't exist yet it is created too (with any missing parents), in the same proposal. Creates one proposal for all of them, which the user accepts in Nexti (applied at once if they enabled Auto mode for you). Returns the change id and status. Several proposals may target the same new deck; it is created once."
     )]
     async fn add_notes(
         &self,
@@ -225,16 +240,24 @@ impl NextiMcp {
             return Err("notes is empty".into());
         }
         let mut col = self.open()?;
-        let ops = a
-            .notes
-            .into_iter()
-            .enumerate()
-            .map(|(i, n)| {
-                col.new_note_op(&a.deck, &a.note_type, &n.fields, n.tags)
-                    .map_err(|e| format!("note {}: {e}", i + 1))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let notes = a.notes.into_iter().map(|n| (n.fields, n.tags)).collect();
+        let ops = col
+            .add_notes_ops(&a.deck, &a.note_type, notes)
+            .map_err(err)?;
         self.submit(&mut col, &client, ops, a.dry_run, a.idempotency_key)
+    }
+
+    #[tool(
+        description = "Create a deck by its full name, e.g. \"Spanish::Restaurant\" (missing parent decks are created too). Creates a proposal the user accepts. You don't need this before add_notes: add_notes proposes a missing deck itself."
+    )]
+    async fn create_deck(
+        &self,
+        Parameters(a): Parameters<CreateDeckArgs>,
+        client: Peer<RoleServer>,
+    ) -> Result<String, String> {
+        let mut col = self.open()?;
+        let ops = col.create_deck_ops(&a.name).map_err(err)?;
+        self.submit(&mut col, &client, ops, false, None)
     }
 
     #[tool(
@@ -323,6 +346,7 @@ impl NextiMcp {
                     "change_id": p.change.id.0.to_string(),
                     "from": actor_name(&p.change.actor),
                     "summary": p.summary,
+                    "items": p.items,
                 })
             })
             .collect();
