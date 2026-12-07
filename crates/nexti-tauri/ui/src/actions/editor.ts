@@ -8,6 +8,7 @@
 // values from the view whenever `editor.sync` is bumped.
 import { getState, update, type EditorState } from '../store';
 import { call, invoke, notify } from '../tauri';
+import type { Screen } from '../store';
 import type { Added, Choices, Draft, EditorView, PreviewCard } from '../types';
 import { cardVars, isDark } from '../util';
 import { go, refresh } from './app';
@@ -17,6 +18,11 @@ export const AGENT_CONTEXT =
   '[Nexti: the user is writing a note in the Add screen. Read it with get_editor_note and ' +
   'make changes with suggest_editor_edit; they show on the note for the user to accept. ' +
   'Only use add_notes if they ask for more notes.]';
+
+export const AGENT_EDIT_CONTEXT =
+  '[Nexti: the user is editing a saved note in the editor. Read it with get_editor_note and ' +
+  'make changes with suggest_editor_edit; they show on the note for the user to accept, and ' +
+  'nothing is saved until the user saves. Only use add_notes if they ask for more notes.]';
 
 export const QUICK_ACTIONS: [string, string][] = [
   ['Fill the back', 'Fill in the empty fields of this note.'],
@@ -109,13 +115,46 @@ export async function addNote(): Promise<void> {
     notify(v?.cloze ? 'Add a cloze like {{c1::answer}} first (Ctrl Shift C)' : 'Fill in the first field first');
     return;
   }
+  const editing = !!v.draft.editing;
   await saveNow();
   const r = await call<Added>('editor_add');
   notify(r.line);
   update('editor', { card: 0, back: false });
   setView(r.view);
-  focusFirstEmpty();
   refresh();
+  if (editing && returnTo) leaveEdit();
+  else focusFirstEmpty();
+}
+
+// Where to go back to after editing a saved note (the browser).
+let returnTo: Screen | null = null;
+
+/** Open a saved note in the editor; Save or Cancel comes back here. */
+export async function editNote(note: string): Promise<void> {
+  if (saveTimer) await saveNow();
+  const from = getState().screen;
+  const choices = await call<Choices>('editor_choices');
+  const view = await call<EditorView | null>('editor_edit', { note });
+  returnTo = from === 'add' ? null : from;
+  update('editor', { choices, card: 0, back: false });
+  go('add');
+  setView(view);
+  dataVersion = await call<number>('data_version');
+  focusFirstEmpty();
+}
+
+/** Leave a saved note without saving. */
+export async function stopEditing(): Promise<void> {
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = null;
+  setView(await call<EditorView | null>('editor_stop_editing'));
+  leaveEdit();
+}
+
+function leaveEdit(): void {
+  const back = returnTo;
+  returnTo = null;
+  if (back) go(back);
 }
 
 export async function clearNote(): Promise<void> {
@@ -202,7 +241,7 @@ export async function sendFromPanel(text: string): Promise<boolean> {
   const p = getState().pair;
   if (!text.trim() || !p?.ready || p.busy) return false;
   if (saveTimer) await saveNow();
-  return sendToAgent(text, AGENT_CONTEXT);
+  return sendToAgent(text, ed().view?.draft.editing ? AGENT_EDIT_CONTEXT : AGENT_CONTEXT);
 }
 
 // ---------- keys ----------
@@ -299,6 +338,7 @@ export function editorKey(e: KeyboardEvent): boolean {
   if (key === 'Escape') {
     if (focused && view && suggestionFor(view, focused)) resolveField(focused, false);
     else if (view?.suggestions.length) resolveAll(false);
+    else if (view?.draft.editing) stopEditing();
     else { if (saveTimer) saveNow(); go('decks'); }
     return true;
   }

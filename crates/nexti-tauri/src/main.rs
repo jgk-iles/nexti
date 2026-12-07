@@ -105,6 +105,8 @@ fn main() -> Result<()> {
             commands::data_version,
             editor::editor_choices,
             editor::editor_open,
+            editor::editor_edit,
+            editor::editor_stop_editing,
             editor::editor_state,
             editor::editor_save,
             editor::editor_resolve,

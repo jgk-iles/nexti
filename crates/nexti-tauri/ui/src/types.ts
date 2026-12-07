@@ -127,7 +127,8 @@ export interface Draft {
   deck: string;
   fields: Record<string, string>;
   tags: string[];
-  editing?: unknown;
+  /** The saved note being edited (its id), or null when adding a new one. */
+  editing?: string | null;
   [key: string]: unknown;
 }
 
@@ -189,7 +190,7 @@ export interface Mask {
 // ---------- browse ----------
 export interface BrowseRow {
   card: number;
-  note: number;
+  note: string;
   sort_field: string;
   card_name: string;
   deck: string;
