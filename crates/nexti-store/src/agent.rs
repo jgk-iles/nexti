@@ -565,6 +565,7 @@ impl Collection {
                 }
                 Op::Suspend { .. } => item.kind = "suspend",
                 Op::Unsuspend { .. } => item.kind = "unsuspend",
+                Op::CreateNoteType { .. } => item.kind = "create_note_type",
                 _ => {}
             }
             out.push(item);
@@ -811,6 +812,21 @@ impl Collection {
                     return Err(invalid("these FSRS parameters are not valid"));
                 }
             }
+            Op::CreateNoteType { note_type } => {
+                let existing = self.store.note_types()?;
+                if existing.iter().any(|n| n.id == note_type.id) {
+                    return Err(invalid("note type id already in use"));
+                }
+                if existing.iter().any(|n| n.name == note_type.name) {
+                    return Err(invalid(format!(
+                        "a note type named {:?} already exists",
+                        note_type.name
+                    )));
+                }
+                if note_type.fields.is_empty() || note_type.templates.is_empty() {
+                    return Err(invalid("a note type needs at least one field and template"));
+                }
+            }
             Op::Import(_) | Op::Answer { .. } => {
                 return Err(invalid("this kind of change cannot be submitted"));
             }
@@ -893,6 +909,7 @@ impl Collection {
                 format!("Move {} cards to {}", cards.len(), deck_name(deck))
             }
             Op::Suspend { cards } => format!("Suspend {} cards", cards.len()),
+            Op::CreateNoteType { note_type } => format!("New note type: {}", note_type.name),
             Op::Unsuspend { cards } => format!("Unsuspend {} cards", cards.len()),
             Op::SetDeckConfig { config } => format!(
                 "Update preset {:?}: retention {:.0}%, {} new/day, {} FSRS parameters",
@@ -1063,6 +1080,12 @@ pub(crate) fn apply_ops(tx: &Tx<'_>, ops: &[Op], now: OffsetDateTime) -> Result<
             Op::CreateDeck { deck } => {
                 tx.insert_deck(deck)?;
                 undo.push(UndoStep::DeleteDeck { deck: deck.id });
+            }
+            Op::CreateNoteType { note_type } => {
+                tx.insert_note_type(note_type)?;
+                undo.push(UndoStep::DeleteNoteType {
+                    note_type: note_type.id,
+                });
             }
             Op::AddNote { deck, note } => {
                 undo.push(UndoStep::DeleteNote { note: note.id });

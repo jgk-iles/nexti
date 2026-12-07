@@ -14,6 +14,11 @@ pub enum Op {
     CreateDeck {
         deck: Deck,
     },
+    /// A new note type (fields, templates and CSS), such as a stock type a
+    /// fresh collection does not have yet.
+    CreateNoteType {
+        note_type: NoteType,
+    },
     AddNote {
         deck: DeckId,
         note: Note,

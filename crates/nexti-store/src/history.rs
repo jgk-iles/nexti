@@ -32,6 +32,8 @@ pub(crate) enum UndoStep {
     DeleteDeck { deck: DeckId },
     /// The op created this note (and its cards).
     DeleteNote { note: NoteId },
+    /// The op created this note type.
+    DeleteNoteType { note_type: NoteTypeId },
     /// The op edited this note; `fields` and `tags` are the stored JSON
     /// from before. `remove_cards` were added by the edit.
     RestoreNote {
@@ -126,6 +128,21 @@ impl UndoStep {
                     )));
                 }
                 tx.tx.execute("DELETE FROM decks WHERE id = ?1", [&id])?;
+            }
+            Self::DeleteNoteType { note_type } => {
+                let id = note_type.0.to_string();
+                let notes: i64 = tx.tx.query_row(
+                    "SELECT COUNT(*) FROM notes WHERE note_type = ?1",
+                    [&id],
+                    |r| r.get(0),
+                )?;
+                if notes > 0 {
+                    return Err(StoreError::Undo(
+                        "the note type has notes using it now".into(),
+                    ));
+                }
+                tx.tx
+                    .execute("DELETE FROM note_types WHERE id = ?1", [&id])?;
             }
             Self::DeleteNote { note } => {
                 let id = note.0.to_string();
@@ -283,6 +300,9 @@ fn touched(conn: &Connection, ops: &[Op], undo: Option<&str>) -> Result<HashSet<
             }
             Op::SetDeckConfig { config } => {
                 keys.insert(format!("config:{}", config.id.0));
+            }
+            Op::CreateNoteType { note_type } => {
+                keys.insert(format!("note_type:{}", note_type.id.0));
             }
             Op::Import(_) | Op::Undo { .. } => {}
         }

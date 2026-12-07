@@ -1,0 +1,22 @@
+/* Image occlusion mask editor (occlusion.js). */
+.io-editor { display: flex; flex-direction: column; gap: 10px; outline: none; }
+.io-editor:focus-visible { box-shadow: 0 0 0 2px var(--accent-soft); border-radius: 10px; }
+.io-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.io-tool { height: 30px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+.io-tool:hover:not(:disabled) { background: var(--raised); }
+.io-tool.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-text); }
+.io-tool:disabled { opacity: .45; cursor: default; }
+.io-sep { width: 1px; height: 20px; background: var(--line); margin: 0 4px; }
+.io-grow { flex: 1; }
+.io-mode select { height: 30px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; font-size: 13px; padding: 0 8px; }
+.io-empty { display: grid; place-items: center; min-height: 220px; border: 1px dashed var(--line); border-radius: 12px; color: var(--muted); cursor: pointer; }
+.io-empty:hover { background: var(--raised); }
+.io-stage { position: relative; display: inline-block; align-self: center; max-width: 100%; line-height: 0; user-select: none; touch-action: none; cursor: crosshair; }
+.io-img { display: block; max-width: 100%; max-height: 70vh; border-radius: 8px; }
+.io-layer { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.io-mask { fill: #ff8e8e; fill-opacity: .55; stroke: #212121; stroke-width: 1; cursor: move; }
+.io-mask.sel { fill: var(--accent); fill-opacity: .4; stroke: var(--accent); stroke-width: 2; }
+.io-draft { fill: none; stroke: var(--accent); stroke-width: 2; stroke-dasharray: 4 3; }
+.io-badge { position: absolute; transform: translate(-50%, -50%); min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: rgba(17,19,24,.8); color: #fff; font-size: 12px; line-height: 20px; text-align: center; pointer-events: none; }
+.io-handle { position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 3px; background: var(--accent); border: 2px solid var(--surface); cursor: nwse-resize; }
+.io-status { color: var(--muted); font-size: 12px; }
