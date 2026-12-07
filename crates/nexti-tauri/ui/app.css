@@ -368,3 +368,6 @@ body.studying #hints { padding: 12px 24px; }
 .bnote .muted, .bnote.muted { color: var(--muted); font-size: 12px; }
 .bfield { display: flex; flex-direction: column; gap: 4px; }
 .bvalue { white-space: pre-wrap; word-break: break-word; user-select: text; -webkit-user-select: text; }
+
+/* Auto mode toggle on a proposal */
+.auto-toggle { display: flex; align-items: center; gap: 6px; padding: 0 16px 10px 54px; font-size: 12px; color: var(--muted); }

@@ -598,6 +598,12 @@ function fieldRows(item) {
   return rows;
 }
 
+async function setAutoMode(actor, who, on) {
+  try { await call('set_auto_mode', { actor, on }); } catch (_) { return; }
+  notify(on ? `${who}'s changes will apply without review (undo them in History)` : `${who}'s changes will wait for your review`);
+  await refresh();
+}
+
 function renderProposals() {
   const root = document.getElementById('screen-proposals');
   const all = reviewItems();
@@ -650,6 +656,9 @@ function renderProposals() {
         h('div', { class: 'grow' }),
         h('button', { class: 'btn', onclick: () => decide(p.id, false) }, 'Reject all'),
         h('button', { class: 'btn primary', onclick: () => decide(p.id, true) }, 'Accept all')),
+      h('label', { class: 'auto-toggle', title: 'Everything still shows in History and can be undone.' },
+        h('input', { type: 'checkbox', checked: p.auto, onchange: (e) => setAutoMode(p.actor, p.who, e.target.checked) }),
+        `Apply ${p.who}'s future changes without review`),
       folded ? null : h('div', { class: 'items' }, rows));
   }));
 
