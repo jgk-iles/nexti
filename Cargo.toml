@@ -11,6 +11,7 @@ default-members = [
     "crates/nexti-server",
     "crates/nexti-cli",
     "crates/nexti-acp",
+    "crates/nexti-mcp",
 ]
 
 [workspace.package]
@@ -26,6 +27,7 @@ nexti-core = { path = "crates/nexti-core" }
 nexti-store = { path = "crates/nexti-store" }
 nexti-import = { path = "crates/nexti-import" }
 nexti-acp = { path = "crates/nexti-acp" }
+nexti-mcp = { path = "crates/nexti-mcp" }
 
 anyhow = "1"
 thiserror = "2"
@@ -46,7 +48,7 @@ sha2 = "0.11"
 hex = "0.4"
 unicode-normalization = "0.1"
 clap = { version = "4", features = ["derive"] }
-rmcp = { version = "3", features = ["server", "macros", "transport-io"] }
+rmcp = { version = "3", features = ["server", "macros", "transport-io", "transport-streamable-http-server"] }
 schemars = "1"
 agent-client-protocol-schema = "1.22"
 directories = "6"

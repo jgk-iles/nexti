@@ -38,7 +38,23 @@ impl AppState {
     }
 }
 
-/// The whole HTTP app.
+/// The whole HTTP app: `/v1` REST and `/mcp` (remote MCP, Streamable
+/// HTTP). Both need an API token.
 pub fn app(state: AppState) -> Router {
-    api::router().with_state(state)
+    let mut hosts: Vec<String> = ["localhost", "127.0.0.1", "[::1]"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    // Public deployments name their host(s), e.g. "nexti.example.com".
+    if let Ok(public) = std::env::var("NEXTI_PUBLIC_HOST") {
+        hosts.extend(public.split(',').map(|h| h.trim().to_owned()));
+    }
+    let mcp = nexti_mcp::http::service(nexti_mcp::NextiMcp::remote(state.col.clone()), hosts);
+    let mcp = Router::new()
+        .nest_service("/mcp", mcp)
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            auth::require_token,
+        ));
+    api::router().with_state(state).merge(mcp)
 }

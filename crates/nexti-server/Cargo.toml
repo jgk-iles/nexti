@@ -11,6 +11,7 @@ repository.workspace = true
 [dependencies]
 nexti-core.workspace = true
 nexti-store.workspace = true
+nexti-mcp.workspace = true
 anyhow.workspace = true
 axum.workspace = true
 serde.workspace = true

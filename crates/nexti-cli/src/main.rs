@@ -9,7 +9,6 @@ use clap::{Parser, Subcommand};
 use nexti_import::{ImportOptions, import_package};
 use nexti_store::{Collection, Store, media_dir_for};
 
-mod mcp;
 mod test_agent;
 
 #[derive(Parser)]
@@ -108,6 +107,10 @@ enum Command {
         /// the app, which launches this server for its agent).
         #[arg(long, default_value = "mcp")]
         via: String,
+        /// Serve over Streamable HTTP on this loopback address (e.g.
+        /// 127.0.0.1:7879; endpoint /mcp) instead of stdin/stdout.
+        #[arg(long)]
+        http: Option<std::net::SocketAddr>,
     },
     /// A scripted ACP agent for testing the pairing panel.
     #[command(hide = true)]
@@ -467,13 +470,16 @@ fn run(cli: Cli) -> Result<()> {
                 }
             }
         }
-        Command::Mcp { agent, via } => {
+        Command::Mcp { agent, via, http } => {
             let via = match via.as_str() {
                 "acp" => nexti_core::AgentChannel::Acp,
                 "mcp" => nexti_core::AgentChannel::Mcp,
                 other => anyhow::bail!("--via must be mcp or acp, not {other:?}"),
             };
-            mcp::serve(collection, agent, via)?
+            match http {
+                Some(addr) => nexti_mcp::http::serve_local(collection, agent, via, addr)?,
+                None => nexti_mcp::serve_stdio(collection, agent, via)?,
+            }
         }
         Command::Proposals { action } => {
             let mut col = Collection::open(&collection)
@@ -487,7 +493,7 @@ fn run(cli: Cli) -> Result<()> {
                     println!(
                         "{}  from {}",
                         p.change.id.0,
-                        mcp::actor_name(&p.change.actor)
+                        nexti_mcp::actor_name(&p.change.actor)
                     );
                     for item in &p.items {
                         println!("  {:>3}. {}", item.index + 1, item.summary);

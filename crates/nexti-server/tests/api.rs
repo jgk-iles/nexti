@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 struct Server {
-    state: AppState,
+    router: axum::Router,
     _media: tempfile::TempDir,
 }
 
@@ -28,7 +28,13 @@ fn server(per_minute: u32) -> (Server, Collection) {
     // A second handle on the same file, for setting up tokens and checking.
     let admin = Collection::open(&file).unwrap();
     let state = AppState::open(&file, RateLimit::per_minute(per_minute)).unwrap();
-    (Server { state, _media: dir }, admin)
+    (
+        Server {
+            router: app(state),
+            _media: dir,
+        },
+        admin,
+    )
 }
 
 impl Server {
@@ -50,7 +56,7 @@ impl Server {
                 .unwrap(),
             None => req.body(Body::empty()).unwrap(),
         };
-        let res = app(self.state.clone()).oneshot(req).await.unwrap();
+        let res = self.router.clone().oneshot(req).await.unwrap();
         let status = res.status();
         let bytes = to_bytes(res.into_body(), 1 << 24).await.unwrap();
         (
@@ -318,5 +324,188 @@ fn published_spec_is_current() {
     assert_eq!(
         published, current,
         "docs/openapi.json is stale; regenerate it"
+    );
+}
+
+/// Remote MCP over Streamable HTTP: a token is required, its scopes and deck
+/// limits apply, and its writes are proposals made as the token.
+#[tokio::test]
+async fn remote_mcp_with_a_token() {
+    let (srv, mut admin) = server(1000);
+    let (info, t) = admin
+        .create_token(
+            "agent",
+            scopes(&[Scope::Read, Scope::Add, Scope::Review]),
+            vec!["Japanese".into()],
+        )
+        .unwrap();
+
+    async fn post(
+        srv: &Server,
+        token: Option<&str>,
+        session: Option<&str>,
+        body: Value,
+    ) -> (StatusCode, Option<String>, Value) {
+        let mut req = Request::builder()
+            .method("POST")
+            .uri("/mcp")
+            .header("host", "localhost")
+            .header("content-type", "application/json")
+            .header("accept", "application/json, text/event-stream");
+        if let Some(t) = token {
+            req = req.header("authorization", format!("Bearer {t}"));
+        }
+        if let Some(s) = session {
+            req = req.header("mcp-session-id", s);
+        }
+        let res = srv
+            .router
+            .clone()
+            .oneshot(req.body(Body::from(body.to_string())).unwrap())
+            .await
+            .unwrap();
+        let status = res.status();
+        let session = res
+            .headers()
+            .get("mcp-session-id")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        let bytes = to_bytes(res.into_body(), 1 << 24).await.unwrap();
+        let text = String::from_utf8_lossy(&bytes).to_string();
+        // JSON, or server-sent events with the response in a data line.
+        let value = serde_json::from_str(&text).unwrap_or_else(|_| {
+            text.lines()
+                .filter_map(|l| l.strip_prefix("data:"))
+                .filter_map(|d| serde_json::from_str::<Value>(d.trim()).ok())
+                .find(|v| v.get("id").is_some())
+                .unwrap_or(Value::Null)
+        });
+
+        (status, session, value)
+    }
+
+    let init = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+        "protocolVersion":"2025-06-18","capabilities":{},
+        "clientInfo":{"name":"remote-agent","version":"1"}}});
+    let (s, _, _) = post(&srv, None, None, init.clone()).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+
+    let (s, session, out) = post(&srv, Some(&t), None, init).await;
+    assert_eq!(s, StatusCode::OK, "{out}");
+    assert!(
+        out["result"]["capabilities"]["resources"].is_object(),
+        "{out}"
+    );
+    let session = session.as_deref();
+    post(
+        &srv,
+        Some(&t),
+        session,
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+    )
+    .await;
+
+    let call = |id: u64, name: &str, args: Value| json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":name,"arguments":args}});
+    let text = |v: &Value| {
+        v["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    };
+
+    let (_, _, out) = post(&srv, Some(&t), session, call(2, "list_decks", json!({}))).await;
+    let decks: Value = serde_json::from_str(&text(&out)).unwrap();
+    assert!(
+        decks
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|d| d["name"].as_str().unwrap().starts_with("Japanese")),
+        "{decks}"
+    );
+
+    // Outside its decks: refused. Inside: proposed, as the token.
+    let (_, _, out) = post(
+        &srv,
+        Some(&t),
+        session,
+        call(
+            3,
+            "add_notes",
+            json!({
+        "deck": "Science::Physics", "note_type": "Basic",
+        "notes": [{"fields": {"Front": "a", "Back": "b"}}]}),
+        ),
+    )
+    .await;
+    assert_eq!(out["result"]["isError"], true, "{out}");
+    let (_, _, out) = post(
+        &srv,
+        Some(&t),
+        session,
+        call(
+            4,
+            "add_notes",
+            json!({
+        "deck": "Japanese::Vocab", "note_type": "Basic",
+        "notes": [{"fields": {"Front": "猫", "Back": "cat"}}]}),
+        ),
+    )
+    .await;
+    let res: Value = serde_json::from_str(&text(&out)).unwrap();
+    assert_eq!(res["status"], "proposed", "{out}");
+    let p = admin.proposals().unwrap();
+    assert_eq!(p[0].change.actor, info.actor());
+
+    // No edit scope: undo is refused.
+    let (_, _, out) = post(
+        &srv,
+        Some(&t),
+        session,
+        call(5, "undo_changes", json!({"change_ids": [res["change_id"]]})),
+    )
+    .await;
+    assert_eq!(out["result"]["isError"], true, "{out}");
+
+    // Review session.
+    let (_, _, out) = post(
+        &srv,
+        Some(&t),
+        session,
+        call(6, "review_next", json!({"deck": "Japanese"})),
+    )
+    .await;
+    let card: Value = serde_json::from_str(&text(&out)).unwrap();
+    assert!(card["question"].is_string(), "{out}");
+    let (_, _, out) = post(
+        &srv,
+        Some(&t),
+        session,
+        call(
+            7,
+            "review_answer",
+            json!({"card_id": card["card_id"], "rating": 3}),
+        ),
+    )
+    .await;
+    let ans: Value = serde_json::from_str(&text(&out)).unwrap();
+    assert!(ans["next_due"].is_string(), "{out}");
+
+    // Resources.
+    let (_, _, out) = post(
+        &srv,
+        Some(&t),
+        session,
+        json!({"jsonrpc":"2.0","id":8,"method":"resources/read","params":{"uri":"nexti://schema"}}),
+    )
+    .await;
+    let schema: Value =
+        serde_json::from_str(out["result"]["contents"][0]["text"].as_str().unwrap()).unwrap();
+    assert!(
+        schema
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["name"] == "Basic")
     );
 }
