@@ -120,5 +120,11 @@ mod tests {
         );
         assert!(col.occlusion_note_type().unwrap().is_some());
         assert!(col.add_occlusion_note_type(Actor::User, now).is_err());
+        // And it can be undone like any other change.
+        let last = col.last_undoable(1).unwrap();
+        let undo = col.undo_change_set(&last, Actor::User).unwrap();
+        col.submit(undo, nexti_core::ops::WriteMode::Apply, now)
+            .unwrap();
+        assert!(col.occlusion_note_type().unwrap().is_none());
     }
 }

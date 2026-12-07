@@ -15,11 +15,11 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
 use crate::{
-    ChangeStatus, Result, Store, StoreError, card_from_row, from_ms, media_dir_for, parse_uuid,
+    ChangeStatus, Result, Store, StoreError, Tx, card_from_row, from_ms, media_dir_for, parse_uuid,
     to_ms,
 };
 
-const CARD_COLUMNS: &str =
+pub(crate) const CARD_COLUMNS: &str =
     "id, note, deck, ordinal, state, queue, due_ms, new_position, interval_days,
     ease_factor, reps, lapses, remaining_steps, stability, difficulty, stability_fast,
     desired_retention, last_review_ms, flags";
@@ -74,9 +74,23 @@ pub struct StudyCard {
 }
 
 #[derive(Serialize, Deserialize)]
-struct AnswerUndo {
+pub(crate) struct AnswerUndo {
     cards: Vec<Card>,
     review: ReviewId,
+}
+
+impl AnswerUndo {
+    /// Put the cards back as they were and drop the review.
+    pub(crate) fn restore(&self, tx: &Tx<'_>) -> Result<()> {
+        for c in &self.cards {
+            tx.update_card(c)?;
+        }
+        tx.tx.execute(
+            "DELETE FROM revlog WHERE id = ?1",
+            [self.review.0.to_string()],
+        )?;
+        Ok(())
+    }
 }
 
 impl Collection {
@@ -308,13 +322,7 @@ impl Collection {
         };
         let undo: AnswerUndo = serde_json::from_str(&undo)?;
         let tx = self.store.begin()?;
-        for c in &undo.cards {
-            tx.update_card(c)?;
-        }
-        tx.tx.execute(
-            "DELETE FROM revlog WHERE id = ?1",
-            [undo.review.0.to_string()],
-        )?;
+        undo.restore(&tx)?;
         tx.set_change_status(ChangeId(parse_uuid(&id)?), ChangeStatus::Undone)?;
         tx.commit()?;
         Ok(undo.cards.first().map(|c| c.id))

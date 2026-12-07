@@ -83,6 +83,8 @@ fn main() -> Result<()> {
             commands::next_card,
             commands::answer,
             commands::undo,
+            commands::history,
+            commands::undo_changes,
             commands::decide,
             commands::decide_items,
             commands::import,

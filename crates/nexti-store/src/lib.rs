@@ -65,6 +65,9 @@ pub enum StoreError {
     Version { found: u32 },
     #[error("corrupt value in {0}")]
     Corrupt(&'static str),
+    /// A change that cannot be undone, or not yet.
+    #[error("cannot undo: {0}")]
+    Undo(String),
     #[error("search: {0}")]
     Search(#[from] nexti_core::search::SearchError),
     #[error(transparent)]
@@ -75,11 +78,13 @@ pub type Result<T> = std::result::Result<T, StoreError>;
 
 mod agent;
 mod collection;
+mod history;
 mod media;
 mod search;
 mod stats;
 pub use agent::{AgentError, AgentResult, FieldValue, NoteView, Proposal, ProposalItem, Submitted};
 pub use collection::{Collection, DeckSummary, DueCountsView, StudyCard};
+pub use history::{HistoryEntry, actor_label};
 pub use stats::{OptimizeOutcome, Stats};
 
 /// Folder holding a collection's media files: `<collection>.media` beside it.
@@ -382,6 +387,20 @@ impl Tx<'_> {
         self.tx.execute(
             "UPDATE changes SET ops = ?2 WHERE id = ?1",
             params![id.0.to_string(), serde_json::to_string(ops)?],
+        )?;
+        Ok(())
+    }
+
+    /// Mark an accepted proposal applied, with what undoing it restores.
+    /// Its time becomes now, so history orders it by when it took effect.
+    pub fn mark_applied(&self, id: ChangeId, undo: &serde_json::Value) -> Result<()> {
+        self.tx.execute(
+            "UPDATE changes SET status = 'applied', undo = ?2, created_at_ms = ?3 WHERE id = ?1",
+            params![
+                id.0.to_string(),
+                undo.to_string(),
+                to_ms(OffsetDateTime::now_utc())
+            ],
         )?;
         Ok(())
     }

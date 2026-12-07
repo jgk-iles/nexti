@@ -57,6 +57,13 @@ pub enum Op {
         rating: Rating,
         review: ReviewId,
     },
+    /// Put back what an earlier applied change altered. Refused when a
+    /// later applied change touched the same notes, cards, decks or presets
+    /// (undo that one first). Undoing several changes is one change set
+    /// with the newest first.
+    Undo {
+        change: ChangeId,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
