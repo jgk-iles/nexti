@@ -341,7 +341,7 @@ impl Collection {
         Ok(out)
     }
 
-    fn configs(&self) -> Result<HashMap<DeckConfigId, DeckConfig>> {
+    pub(crate) fn configs(&self) -> Result<HashMap<DeckConfigId, DeckConfig>> {
         Ok(self
             .store
             .deck_configs()?
@@ -350,14 +350,17 @@ impl Collection {
             .collect())
     }
 
-    fn config_for(&self, deck: &Deck) -> Result<DeckConfig> {
-        Ok(deck
-            .config
-            .and_then(|id| self.configs().ok()?.remove(&id))
+    /// A deck's preset. Decks without one use the default preset, which is
+    /// stored under the nil id once it has been changed (e.g. optimised).
+    pub(crate) fn config_for(&self, deck: &Deck) -> Result<DeckConfig> {
+        let id = deck.config.unwrap_or(DeckConfigId(uuid::Uuid::nil()));
+        Ok(self
+            .configs()?
+            .remove(&id)
             .unwrap_or_else(study::default_config))
     }
 
-    fn config_for_deck_id(&self, decks: &[Deck], id: DeckId) -> Result<DeckConfig> {
+    pub(crate) fn config_for_deck_id(&self, decks: &[Deck], id: DeckId) -> Result<DeckConfig> {
         match decks.iter().find(|d| d.id == id) {
             Some(d) => self.config_for(d),
             None => Ok(study::default_config()),

@@ -74,8 +74,10 @@ pub type Result<T> = std::result::Result<T, StoreError>;
 mod agent;
 mod collection;
 mod search;
+mod stats;
 pub use agent::{AgentError, AgentResult, FieldValue, NoteView, Proposal, ProposalItem, Submitted};
 pub use collection::{Collection, DeckSummary, DueCountsView, StudyCard};
+pub use stats::{OptimizeOutcome, Stats};
 
 /// Folder holding a collection's media files: `<collection>.media` beside it.
 pub fn media_dir_for(collection: &Path) -> PathBuf {
@@ -386,6 +388,21 @@ impl Tx<'_> {
             "UPDATE changes SET status = ?2 WHERE id = ?1",
             params![id.0.to_string(), status.as_str()],
         )?;
+        Ok(())
+    }
+
+    /// Insert or replace a preset.
+    pub fn upsert_deck_config(&self, config: &DeckConfig) -> Result<()> {
+        self.tx
+            .prepare_cached(
+                "INSERT INTO deck_configs (id, name, config) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(id) DO UPDATE SET name = excluded.name, config = excluded.config",
+            )?
+            .execute(params![
+                config.id.0.to_string(),
+                config.name,
+                serde_json::to_string(config)?
+            ])?;
         Ok(())
     }
 

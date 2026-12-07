@@ -239,3 +239,69 @@ fn anki_search_over_imported_collection() {
     assert_eq!(count("nosuchwordanywhere"), 0);
     assert!(col.search_cards("(deck:Science", now).is_err());
 }
+
+#[test]
+fn presets_optimizer_and_explanations() {
+    let (mut col, _media, now) = imported("sample-modern.apkg");
+    // Six reviews are far too few to train on: a clear error, nothing saved.
+    let err = col
+        .optimize_preset(None, true, Actor::User)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("not enough review history"), "{err}");
+
+    // Desired retention on the Physics preset.
+    let physics = col
+        .store()
+        .decks()
+        .unwrap()
+        .into_iter()
+        .find(|d| d.name == "Science::Physics")
+        .unwrap();
+    let preset = physics.config.unwrap();
+    let out = col
+        .set_desired_retention(Some(preset), 0.92, Actor::User)
+        .unwrap();
+    assert_eq!(out.status, "applied");
+    let saved = col
+        .store()
+        .deck_configs()
+        .unwrap()
+        .into_iter()
+        .find(|c| c.id == preset)
+        .unwrap();
+    assert!((saved.desired_retention - 0.92).abs() < 1e-6);
+    assert!(
+        col.set_desired_retention(Some(preset), 0.5, Actor::User)
+            .is_err()
+    );
+
+    // Changing the default preset (for decks without one) stores it.
+    col.set_desired_retention(None, 0.85, Actor::User).unwrap();
+    assert!(
+        col.store()
+            .deck_configs()
+            .unwrap()
+            .iter()
+            .any(|c| c.id.0.is_nil() && (c.desired_retention - 0.85).abs() < 1e-6)
+    );
+    let st = col.stats(now).unwrap();
+    assert!(st.targets.iter().any(|(_, r)| (*r - 0.92).abs() < 1e-6));
+    assert_eq!(st.forecast.len(), 30);
+    assert_eq!(
+        st.cards_new + st.cards_learning + st.cards_review + st.cards_suspended,
+        13
+    );
+
+    // Every card gets an explanation; a review card mentions stability.
+    for card in col.store().cards().unwrap() {
+        let why = col.why_due(card.id, now).unwrap();
+        assert!(!why.is_empty());
+        if card.state == CardState::Review && card.memory.is_some() {
+            assert!(why.contains("stability"), "{why}");
+        }
+        if card.queue == Queue::Suspended {
+            assert!(why.contains("suspended"), "{why}");
+        }
+    }
+}

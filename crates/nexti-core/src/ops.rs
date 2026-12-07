@@ -36,6 +36,11 @@ pub enum Op {
     Unsuspend {
         cards: Vec<CardId>,
     },
+    /// Create or replace a study options preset (limits, steps, desired
+    /// retention, FSRS parameters).
+    SetDeckConfig {
+        config: DeckConfig,
+    },
     /// A whole package brought in from another app. The rows it created are
     /// written in the same transaction; this op records that it happened, by
     /// whom, and what it added, so history shows one entry per import.

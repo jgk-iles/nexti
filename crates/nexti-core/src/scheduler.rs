@@ -25,7 +25,14 @@ impl Scheduler {
         Self::new(&FSRS6_DEFAULT_PARAMETERS, DEFAULT_DESIRED_RETENTION)
     }
 
+    /// Empty `params` means the FSRS-6 defaults (fsrs-rs itself would pick
+    /// FSRS-7's).
     pub fn new(params: &[f32], desired_retention: f32) -> Result<Self, fsrs::FSRSError> {
+        let params = if params.is_empty() {
+            &FSRS6_DEFAULT_PARAMETERS[..]
+        } else {
+            params
+        };
         Ok(Self {
             fsrs: FSRS::new(params)?,
             desired_retention,

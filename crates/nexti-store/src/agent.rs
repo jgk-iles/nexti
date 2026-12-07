@@ -782,6 +782,16 @@ impl Collection {
                 }
             }
             Op::Suspend { .. } | Op::Unsuspend { .. } => {}
+            Op::SetDeckConfig { config } => {
+                if !(0.7..=0.99).contains(&config.desired_retention) {
+                    return Err(invalid("desired retention must be between 0.70 and 0.99"));
+                }
+                if !config.fsrs_params.is_empty()
+                    && nexti_core::scheduler::Scheduler::new(&config.fsrs_params, 0.9).is_err()
+                {
+                    return Err(invalid("these FSRS parameters are not valid"));
+                }
+            }
             Op::Import(_) | Op::Answer { .. } => {
                 return Err(invalid("this kind of change cannot be submitted"));
             }
@@ -864,6 +874,17 @@ impl Collection {
             }
             Op::Suspend { cards } => format!("Suspend {} cards", cards.len()),
             Op::Unsuspend { cards } => format!("Unsuspend {} cards", cards.len()),
+            Op::SetDeckConfig { config } => format!(
+                "Update preset {:?}: retention {:.0}%, {} new/day, {} FSRS parameters",
+                config.name,
+                config.desired_retention * 100.0,
+                config.new_per_day,
+                if config.fsrs_params.is_empty() {
+                    "default"
+                } else {
+                    "custom"
+                }
+            ),
             Op::Import(s) => format!("Import {}", s.source),
             Op::Answer { rating, .. } => format!("Answer a card ({rating:?})"),
         }
@@ -1090,6 +1111,7 @@ fn apply_ops(tx: &Tx<'_>, ops: &[Op], now: OffsetDateTime) -> Result<()> {
                     )?;
                 }
             }
+            Op::SetDeckConfig { config } => tx.upsert_deck_config(config)?,
             Op::Import(_) | Op::Answer { .. } => {}
         }
     }
