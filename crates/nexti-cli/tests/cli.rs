@@ -152,9 +152,69 @@ fn mcp_agent_proposes_and_user_accepts() {
         "search_notes",
         "add_notes",
         "preview_card",
+        "history",
+        "undo_changes",
+        "review_next",
+        "review_reveal",
+        "review_answer",
     ] {
         assert!(names.contains(&t), "{names:?}");
     }
+    // Read-only resources.
+    send(serde_json::json!({"jsonrpc":"2.0","id":20,"method":"resources/list"}));
+    let res = recv();
+    let uris: Vec<&str> = res["result"]["resources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["uri"].as_str().unwrap())
+        .collect();
+    assert!(
+        uris.contains(&"nexti://schema") && uris.contains(&"nexti://stats"),
+        "{uris:?}"
+    );
+    send(
+        serde_json::json!({"jsonrpc":"2.0","id":21,"method":"resources/read","params":{"uri":"nexti://search-syntax"}}),
+    );
+    let res = recv();
+    assert!(
+        res["result"]["contents"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("deck:"),
+        "{res}"
+    );
+    // A review session as the agent: question, then back, then a rating.
+    send(
+        serde_json::json!({"jsonrpc":"2.0","id":22,"method":"tools/call","params":{
+        "name":"review_next","arguments":{"deck":"Japanese"}}}),
+    );
+    let res = recv();
+    let card: serde_json::Value =
+        serde_json::from_str(res["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert!(card["question"].is_string(), "{res}");
+    assert!(
+        card.get("answer").is_none(),
+        "the back stays hidden until review_reveal"
+    );
+    send(
+        serde_json::json!({"jsonrpc":"2.0","id":23,"method":"tools/call","params":{
+        "name":"review_reveal","arguments":{"card_id":card["card_id"]}}}),
+    );
+    let res = recv();
+    assert!(
+        res["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("answer"),
+        "{res}"
+    );
+    send(
+        serde_json::json!({"jsonrpc":"2.0","id":24,"method":"tools/call","params":{
+        "name":"review_answer","arguments":{"card_id":card["card_id"],"rating":3}}}),
+    );
+    let res = recv();
+    assert_ne!(res["result"]["isError"], true, "{res}");
     send(
         serde_json::json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{
         "name":"add_notes","arguments":{"deck":"Science::Physics","note_type":"Basic",

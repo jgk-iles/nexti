@@ -243,6 +243,86 @@ pub fn undo(state: State<AppState>) -> CmdResult<bool> {
     Ok(inner.col.undo_last_answer().map_err(err)?.is_some())
 }
 
+#[derive(Serialize)]
+pub struct TokenView {
+    id: String,
+    name: String,
+    scopes: Vec<String>,
+    decks: Vec<String>,
+    auto: bool,
+}
+
+/// API tokens for the REST API and remote agents.
+#[tauri::command]
+pub fn tokens(state: State<AppState>) -> CmdResult<Vec<TokenView>> {
+    let inner = state.inner.lock().unwrap();
+    inner
+        .col
+        .tokens()
+        .map_err(err)?
+        .into_iter()
+        .map(|t| {
+            Ok(TokenView {
+                auto: inner.col.auto_mode(&t.actor()).map_err(err)?,
+                id: t.id,
+                name: t.name,
+                scopes: t
+                    .scopes
+                    .iter()
+                    .map(|s| format!("{s:?}").to_lowercase())
+                    .collect(),
+                decks: t.decks,
+            })
+        })
+        .collect()
+}
+
+/// Create a token; returns its secret, which is shown only now.
+#[tauri::command]
+pub fn token_create(
+    state: State<AppState>,
+    name: String,
+    scopes: Vec<String>,
+    decks: Vec<String>,
+    auto: bool,
+) -> CmdResult<String> {
+    let mut inner = state.inner.lock().unwrap();
+    let scopes = scopes
+        .iter()
+        .map(|s| nexti_store::Scope::parse(s).ok_or(format!("unknown scope {s}")))
+        .collect::<Result<_, _>>()?;
+    let decks: Vec<String> = decks
+        .into_iter()
+        .map(|d| d.trim().to_owned())
+        .filter(|d| !d.is_empty())
+        .collect();
+    for d in &decks {
+        inner.col.deck_by_name(d).map_err(err)?;
+    }
+    let name = if name.trim().is_empty() {
+        "token"
+    } else {
+        name.trim()
+    };
+    let (info, secret) = inner.col.create_token(name, scopes, decks).map_err(err)?;
+    if auto {
+        inner.col.set_auto_mode(&info.actor(), true).map_err(err)?;
+    }
+    Ok(secret)
+}
+
+#[tauri::command]
+pub fn token_revoke(state: State<AppState>, id: String) -> CmdResult<()> {
+    state
+        .inner
+        .lock()
+        .unwrap()
+        .col
+        .revoke_token(&id)
+        .map_err(err)?;
+    Ok(())
+}
+
 /// The change log, newest first.
 #[tauri::command]
 pub fn history(state: State<AppState>, limit: Option<usize>) -> CmdResult<Vec<HistoryEntry>> {
@@ -302,6 +382,51 @@ pub fn decide_items(
     } else {
         inner.col.reject_items(id, &items).map_err(err)
     }
+}
+
+/// Export the collection: an `.apkg`, or Nexti's full export when the
+/// chosen name ends in `.zip`. Returns a line for the status bar, or null if
+/// the user cancelled.
+#[tauri::command]
+pub async fn export(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> CmdResult<Option<String>> {
+    let Some(file) = app
+        .dialog()
+        .file()
+        .set_title("Export")
+        .set_file_name("collection.apkg")
+        .add_filter("Anki package", &["apkg"])
+        .add_filter("Nexti full export (JSON, SQLite and media)", &["zip"])
+        .blocking_save_file()
+    else {
+        return Ok(None);
+    };
+    let path = file.into_path().map_err(err)?;
+    let inner = state.inner.lock().unwrap();
+    let full = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+    let s = if full {
+        nexti_import::export_full(inner.col.store(), inner.col.media_dir(), &path)
+    } else {
+        nexti_import::export_apkg(
+            inner.col.store(),
+            inner.col.media_dir(),
+            &path,
+            &nexti_import::ExportOptions::default(),
+        )
+    }
+    .map_err(|e| format!("Export failed: {e:#}"))?;
+    Ok(Some(format!(
+        "Exported {} notes, {} cards, {} reviews and {} media files to {}.",
+        s.notes,
+        s.cards,
+        s.reviews,
+        s.media,
+        path.file_name().unwrap_or_default().to_string_lossy()
+    )))
 }
 
 /// Pick an `.apkg`/`.colpkg` and import it. Returns a line for the status

@@ -9,7 +9,6 @@ use clap::{Parser, Subcommand};
 use nexti_import::{ImportOptions, import_package};
 use nexti_store::{Collection, Store, media_dir_for};
 
-mod mcp;
 mod test_agent;
 
 #[derive(Parser)]
@@ -41,6 +40,25 @@ enum Command {
         /// Print the report as JSON.
         #[arg(long)]
         json: bool,
+    },
+    /// Export to an Anki package (.apkg), or with --full to Nexti's open
+    /// format (a zip of JSON, a SQLite copy and the media).
+    Export {
+        /// The file to write.
+        out: PathBuf,
+        /// Only this deck and its subdecks.
+        #[arg(long)]
+        deck: Option<String>,
+        /// Leave out due dates and review history (every card new), for
+        /// sharing a deck.
+        #[arg(long)]
+        no_scheduling: bool,
+        /// Leave out media files.
+        #[arg(long)]
+        no_media: bool,
+        /// Nexti's full export instead of an .apkg.
+        #[arg(long)]
+        full: bool,
     },
     /// List decks with what is due today (new, learning, review).
     Decks,
@@ -108,6 +126,10 @@ enum Command {
         /// the app, which launches this server for its agent).
         #[arg(long, default_value = "mcp")]
         via: String,
+        /// Serve over Streamable HTTP on this loopback address (e.g.
+        /// 127.0.0.1:7879; endpoint /mcp) instead of stdin/stdout.
+        #[arg(long)]
+        http: Option<std::net::SocketAddr>,
     },
     /// A scripted ACP agent for testing the pairing panel.
     #[command(hide = true)]
@@ -117,6 +139,60 @@ enum Command {
         #[command(subcommand)]
         action: Option<ProposalAction>,
     },
+    /// API tokens for the REST API (nexti-server) and remote agents.
+    Token {
+        #[command(subcommand)]
+        action: TokenAction,
+    },
+    /// Sync with a Nexti server. With no action, syncs now.
+    Sync {
+        #[command(subcommand)]
+        action: Option<SyncAction>,
+    },
+}
+
+#[derive(Subcommand)]
+enum SyncAction {
+    /// Sign in to a server and connect this collection to it; the next
+    /// sync uploads it. The password comes from NEXTI_PASSWORD or stdin.
+    Connect {
+        /// The server's address, e.g. https://nexti.example.com
+        server: String,
+        /// Your user name (leave out on a single-user server).
+        #[arg(long, default_value = "")]
+        user: String,
+        /// A name for this device's token.
+        #[arg(long, default_value = "nexti command line")]
+        device: String,
+    },
+    /// Where this collection syncs and when it last did.
+    Status,
+    /// Stop syncing (nothing is deleted).
+    Disconnect,
+}
+
+#[derive(Subcommand)]
+enum TokenAction {
+    /// Create a token and print its secret (shown once).
+    Create {
+        /// A name to recognise it by.
+        name: String,
+        /// What it may do: read, add, edit, review (comma-separated).
+        #[arg(long, value_delimiter = ',', default_value = "read")]
+        scopes: Vec<String>,
+        /// Limit it to these decks and their subdecks (comma-separated).
+        #[arg(long, value_delimiter = ',')]
+        decks: Vec<String>,
+        /// Apply its writes at once instead of as proposals.
+        #[arg(long)]
+        auto: bool,
+    },
+    /// List tokens.
+    List,
+    /// Revoke a token by id.
+    Revoke { id: String },
+    /// Turn Auto mode on or off for a token.
+    Auto { id: String, on: String },
 }
 
 #[derive(Subcommand)]
@@ -159,6 +235,47 @@ fn run(cli: Cli) -> Result<()> {
         None => default_collection()?,
     };
     match cli.command {
+        Command::Export {
+            out,
+            deck,
+            no_scheduling,
+            no_media,
+            full,
+        } => {
+            let col = Collection::open(&collection)
+                .with_context(|| format!("opening collection {}", collection.display()))?;
+            let summary = if full {
+                anyhow::ensure!(
+                    deck.is_none(),
+                    "--full exports everything; leave out --deck"
+                );
+                nexti_import::export_full(col.store(), col.media_dir(), &out)?
+            } else {
+                let deck = deck
+                    .map(|d| col.deck_by_name(&d).map(|d| d.id))
+                    .transpose()?;
+                let opts = nexti_import::ExportOptions {
+                    deck,
+                    scheduling: !no_scheduling,
+                    media: !no_media,
+                };
+                nexti_import::export_apkg(col.store(), col.media_dir(), &out, &opts)?
+            };
+            println!(
+                "Wrote {}: {} notes, {} cards, {} reviews, {} media files.",
+                out.display(),
+                summary.notes,
+                summary.cards,
+                summary.reviews,
+                summary.media
+            );
+            if !summary.missing_media.is_empty() {
+                eprintln!(
+                    "Missing from the media folder (left out): {}",
+                    summary.missing_media.join(", ")
+                );
+            }
+        }
         Command::Import {
             file,
             dry_run,
@@ -271,6 +388,132 @@ fn run(cli: Cli) -> Result<()> {
             let id = nexti_core::CardId(uuid::Uuid::parse_str(&card_id).context("not a card id")?);
             println!("{}", col.why_due(id, time::OffsetDateTime::now_utc())?);
         }
+        Command::Sync { action } => {
+            let col = Collection::open(&collection)
+                .with_context(|| format!("opening collection {}", collection.display()))?;
+            let col = std::sync::Mutex::new(col);
+            match action {
+                Some(SyncAction::Connect {
+                    server,
+                    user,
+                    device,
+                }) => {
+                    let password = match std::env::var("NEXTI_PASSWORD") {
+                        Ok(p) => p,
+                        Err(_) => {
+                            eprint!("Password: ");
+                            let mut line = String::new();
+                            std::io::stdin().read_line(&mut line)?;
+                            line.trim_end_matches(['\r', '\n']).to_owned()
+                        }
+                    };
+                    nexti_sync::connect(&col, &server, &user, &password, &device)?;
+                    println!("Connected to {server}. Syncing…");
+                    let r = nexti_sync::sync(&col)?;
+                    print_sync(&r);
+                }
+                Some(SyncAction::Status) => match col.lock().unwrap().sync_target()? {
+                    None => println!("Not connected. Use `nexti sync connect <server>`."),
+                    Some(t) => {
+                        let pending = col.lock().unwrap().sync_pending()?.len();
+                        println!("Server: {}", t.server);
+                        match t.last_sync_ms.and_then(|ms| {
+                            time::OffsetDateTime::from_unix_timestamp_nanos(ms as i128 * 1_000_000)
+                                .ok()
+                        }) {
+                            Some(at) => println!(
+                                "Last sync: {}",
+                                at.format(&time::format_description::well_known::Rfc3339)?
+                            ),
+                            None => println!("Last sync: never"),
+                        }
+                        println!("Changes waiting to go up: {pending}");
+                    }
+                },
+                Some(SyncAction::Disconnect) => {
+                    col.lock().unwrap().sync_disconnect()?;
+                    println!("Disconnected. The collection stays as it is.");
+                }
+                None => {
+                    let r = nexti_sync::sync(&col)?;
+                    print_sync(&r);
+                }
+            }
+        }
+        Command::Token { action } => {
+            let mut col = Collection::open(&collection)
+                .with_context(|| format!("opening collection {}", collection.display()))?;
+            match action {
+                TokenAction::Create {
+                    name,
+                    scopes,
+                    decks,
+                    auto,
+                } => {
+                    let scopes = scopes
+                        .iter()
+                        .map(|s| {
+                            nexti_store::Scope::parse(s).with_context(|| {
+                                format!("unknown scope {s:?}; use read, add, edit or review")
+                            })
+                        })
+                        .collect::<Result<_>>()?;
+                    for d in &decks {
+                        col.deck_by_name(d)?;
+                    }
+                    let (info, secret) = col.create_token(&name, scopes, decks)?;
+                    if auto {
+                        col.set_auto_mode(&info.actor(), true)?;
+                    }
+                    println!("{secret}");
+                    eprintln!(
+                        "Token {} created. Keep the secret above safe: it is not shown again.",
+                        info.id
+                    );
+                }
+                TokenAction::List => {
+                    let tokens = col.tokens()?;
+                    if tokens.is_empty() {
+                        println!(
+                            "No tokens. Create one with `nexti token create NAME --scopes read,add`."
+                        );
+                    }
+                    for t in tokens {
+                        let scopes: Vec<_> = t
+                            .scopes
+                            .iter()
+                            .map(|s| format!("{s:?}").to_lowercase())
+                            .collect();
+                        let decks = if t.decks.is_empty() {
+                            "all decks".to_owned()
+                        } else {
+                            t.decks.join(", ")
+                        };
+                        let auto = if col.auto_mode(&t.actor())? {
+                            ", auto"
+                        } else {
+                            ""
+                        };
+                        println!(
+                            "{}  {:<20} {} · {decks}{auto}",
+                            t.id,
+                            t.name,
+                            scopes.join(",")
+                        );
+                    }
+                }
+                TokenAction::Revoke { id } => {
+                    anyhow::ensure!(col.revoke_token(&id)?, "no token {id}");
+                    println!("Revoked {id}.");
+                }
+                TokenAction::Auto { id, on } => {
+                    let on = matches!(on.as_str(), "on" | "true" | "yes");
+                    let actor = nexti_core::Actor::Token { token_id: id };
+                    col.set_auto_mode(&actor, on)?;
+                    println!("Auto mode {}.", if on { "on" } else { "off" });
+                }
+            }
+        }
         Command::History { limit, json } => {
             let col = Collection::open(&collection)
                 .with_context(|| format!("opening collection {}", collection.display()))?;
@@ -364,13 +607,16 @@ fn run(cli: Cli) -> Result<()> {
                 }
             }
         }
-        Command::Mcp { agent, via } => {
+        Command::Mcp { agent, via, http } => {
             let via = match via.as_str() {
                 "acp" => nexti_core::AgentChannel::Acp,
                 "mcp" => nexti_core::AgentChannel::Mcp,
                 other => anyhow::bail!("--via must be mcp or acp, not {other:?}"),
             };
-            mcp::serve(collection, agent, via)?
+            match http {
+                Some(addr) => nexti_mcp::http::serve_local(collection, agent, via, addr)?,
+                None => nexti_mcp::serve_stdio(collection, agent, via)?,
+            }
         }
         Command::Proposals { action } => {
             let mut col = Collection::open(&collection)
@@ -384,7 +630,7 @@ fn run(cli: Cli) -> Result<()> {
                     println!(
                         "{}  from {}",
                         p.change.id.0,
-                        mcp::actor_name(&p.change.actor)
+                        nexti_mcp::actor_name(&p.change.actor)
                     );
                     for item in &p.items {
                         println!("  {:>3}. {}", item.index + 1, item.summary);
@@ -471,4 +717,17 @@ fn default_collection() -> Result<PathBuf> {
     let dirs = directories::ProjectDirs::from("", "", "nexti")
         .context("could not find a home folder; pass --collection")?;
     Ok(dirs.data_dir().join("collection.nexti"))
+}
+
+fn print_sync(r: &nexti_sync::SyncReport) {
+    println!(
+        "Synced: {} sent, {} received, {} files up, {} files down.",
+        r.pushed, r.pulled, r.media_up, r.media_down
+    );
+    if r.kept_server > 0 {
+        println!(
+            "{} of your changes were older than the server's and were kept in history only.",
+            r.kept_server
+        );
+    }
 }

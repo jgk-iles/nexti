@@ -1,0 +1,2007 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Nexti API",
+    "description": "Spaced repetition with FSRS. Writes made with a token are proposals the user reviews, unless they turn on Auto mode for that token.",
+    "license": {
+      "name": "AGPL-3.0-or-later",
+      "identifier": "AGPL-3.0-or-later"
+    },
+    "version": "0.0.1"
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "tags": [
+          "meta"
+        ],
+        "operationId": "health",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/login": {
+      "post": {
+        "tags": [
+          "meta"
+        ],
+        "summary": "Sign in with a user name and password and get an API token, e.g. for the\ndesktop app connecting to this server.",
+        "operationId": "login",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/cards": {
+      "get": {
+        "tags": [
+          "cards"
+        ],
+        "operationId": "search_cards",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "path",
+            "description": "Anki search syntax (see /v1/search/syntax). Empty matches everything.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "path",
+            "description": "At most this many results (default 50, max 1000).",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CardOut"
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/cards/move": {
+      "post": {
+        "tags": [
+          "cards"
+        ],
+        "operationId": "move_cards",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveCards"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/cards/suspend": {
+      "post": {
+        "tags": [
+          "cards"
+        ],
+        "operationId": "suspend_cards",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SuspendCards"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/cards/{id}/why": {
+      "get": {
+        "tags": [
+          "cards"
+        ],
+        "operationId": "why_due",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Card id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Why the card is due when it is, in plain language",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Text"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/changes/{id}": {
+      "get": {
+        "tags": [
+          "changes"
+        ],
+        "operationId": "get_change",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Change id from a write",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/decks": {
+      "get": {
+        "tags": [
+          "decks"
+        ],
+        "operationId": "list_decks",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DeckOut"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "decks"
+        ],
+        "operationId": "create_deck",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewDeck"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/export": {
+      "get": {
+        "tags": [
+          "meta"
+        ],
+        "operationId": "export",
+        "parameters": [
+          {
+            "name": "format",
+            "in": "path",
+            "description": "\"apkg\" (an Anki package, the default) or \"full\" (Nexti's open format:\na zip of JSON, a SQLite copy and the media).",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "deck",
+            "in": "path",
+            "description": "apkg only: this deck and its subdecks.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "scheduling",
+            "in": "path",
+            "description": "apkg only: false leaves out due dates and history (default true).",
+            "required": true,
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "media",
+            "in": "path",
+            "description": "apkg only: false leaves out media files (default true).",
+            "required": true,
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The package (application/zip)",
+            "content": {
+              "application/zip": {}
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/history": {
+      "get": {
+        "tags": [
+          "changes"
+        ],
+        "operationId": "history",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "path",
+            "description": "At most this many results (default 50, max 1000).",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The change log, newest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/HistoryOut"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/note-types": {
+      "get": {
+        "tags": [
+          "notes"
+        ],
+        "operationId": "note_types",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/NoteTypeOut"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/notes": {
+      "get": {
+        "tags": [
+          "notes"
+        ],
+        "operationId": "search_notes",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "path",
+            "description": "Anki search syntax (see /v1/search/syntax). Empty matches everything.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "path",
+            "description": "At most this many results (default 50, max 1000).",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/NoteOut"
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "notes"
+        ],
+        "operationId": "add_notes",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewNotes"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/notes/{id}": {
+      "get": {
+        "tags": [
+          "notes"
+        ],
+        "operationId": "get_note",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Note id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoteOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "notes"
+        ],
+        "operationId": "edit_note",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Note id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoteEdit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/openapi.json": {
+      "get": {
+        "tags": [
+          "meta"
+        ],
+        "operationId": "openapi",
+        "responses": {
+          "200": {
+            "description": "This API's OpenAPI 3.1 document"
+          }
+        }
+      }
+    },
+    "/v1/proposals": {
+      "get": {
+        "tags": [
+          "changes"
+        ],
+        "operationId": "proposals",
+        "responses": {
+          "200": {
+            "description": "This token's changes waiting for review",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProposalOut"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/review/answer": {
+      "post": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "review_answer",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnswerIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnswerOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/review/next": {
+      "get": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "review_next",
+        "parameters": [
+          {
+            "name": "deck",
+            "in": "path",
+            "description": "Deck name; includes its subdecks.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The next card to study, or null when the deck is done for today",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ReviewCard"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/search/syntax": {
+      "get": {
+        "tags": [
+          "meta"
+        ],
+        "operationId": "search_syntax",
+        "responses": {
+          "200": {
+            "description": "The search syntax /v1/notes and /v1/cards accept",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Text"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/stats": {
+      "get": {
+        "tags": [
+          "meta"
+        ],
+        "operationId": "stats",
+        "responses": {
+          "200": {
+            "description": "Retention, 30-day forecast and card counts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/sync/media/{name}": {
+      "get": {
+        "tags": [
+          "sync"
+        ],
+        "operationId": "get_media",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Media file name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file",
+            "content": {
+              "application/octet-stream": {}
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "sync"
+        ],
+        "operationId": "put_media",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Media file name, as in a synced media row",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Stored"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/sync/pull": {
+      "get": {
+        "tags": [
+          "sync"
+        ],
+        "operationId": "pull",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "path",
+            "description": "The `cursor` from the last pull (0 the first time).",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "path",
+            "description": "Rows per page (at most 5000).",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PullResult"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/sync/push": {
+      "post": {
+        "tags": [
+          "sync"
+        ],
+        "operationId": "push",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PushBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushResult"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/token": {
+      "get": {
+        "tags": [
+          "meta"
+        ],
+        "operationId": "whoami",
+        "responses": {
+          "200": {
+            "description": "The token making this request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenOut"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/undo": {
+      "post": {
+        "tags": [
+          "changes"
+        ],
+        "operationId": "undo",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UndoRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AnswerIn": {
+        "type": "object",
+        "required": [
+          "card",
+          "rating"
+        ],
+        "properties": {
+          "card": {
+            "type": "string"
+          },
+          "rating": {
+            "type": "integer",
+            "format": "int32",
+            "description": "1 Again, 2 Hard, 3 Good, 4 Easy. FSRS schedules the card.",
+            "minimum": 0
+          },
+          "taken_ms": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How long the answer took, in milliseconds.",
+            "minimum": 0
+          }
+        }
+      },
+      "AnswerOut": {
+        "type": "object",
+        "required": [
+          "card",
+          "interval_days"
+        ],
+        "properties": {
+          "card": {
+            "type": "string"
+          },
+          "due": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "interval_days": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "ButtonOut": {
+        "type": "object",
+        "required": [
+          "rating",
+          "interval"
+        ],
+        "properties": {
+          "interval": {
+            "type": "string",
+            "description": "The interval this rating gives, e.g. \"10m\" or \"4d\"."
+          },
+          "rating": {
+            "type": "integer",
+            "format": "int32",
+            "description": "1 Again, 2 Hard, 3 Good, 4 Easy.",
+            "minimum": 0
+          }
+        }
+      },
+      "CardOut": {
+        "type": "object",
+        "required": [
+          "id",
+          "note",
+          "deck",
+          "ordinal",
+          "state",
+          "queue",
+          "interval_days",
+          "reps",
+          "lapses"
+        ],
+        "properties": {
+          "deck": {
+            "type": "string"
+          },
+          "difficulty": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "float"
+          },
+          "due": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string"
+          },
+          "interval_days": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "lapses": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "note": {
+            "type": "string"
+          },
+          "ordinal": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "queue": {
+            "type": "string",
+            "description": "active, suspended, buried…"
+          },
+          "reps": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "stability": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "float"
+          },
+          "state": {
+            "type": "string",
+            "description": "new, learning, review or relearning."
+          }
+        }
+      },
+      "ChangeOut": {
+        "type": "object",
+        "required": [
+          "id",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "applied, proposed, rejected or undone."
+          }
+        }
+      },
+      "DeckOut": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "depth",
+          "new",
+          "learning",
+          "review"
+        ],
+        "properties": {
+          "depth": {
+            "type": "integer",
+            "description": "Nesting depth: \"A::B\" is 1.",
+            "minimum": 0
+          },
+          "id": {
+            "type": "string"
+          },
+          "learning": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "new": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Due today, within daily limits, including subdecks.",
+            "minimum": 0
+          },
+          "review": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "ErrorBody": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ErrorDetail"
+          }
+        }
+      },
+      "ErrorDetail": {
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "unauthorized, forbidden, not_found, invalid, rate_limited or internal."
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "Health": {
+        "type": "object",
+        "required": [
+          "status",
+          "version"
+        ],
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        }
+      },
+      "HistoryOut": {
+        "type": "object",
+        "required": [
+          "id",
+          "actor",
+          "at",
+          "status",
+          "summary",
+          "undoable"
+        ],
+        "properties": {
+          "actor": {
+            "type": "string",
+            "description": "\"you\", \"agent Claude (MCP)\", \"token abc\"."
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "undoable": {
+            "type": "boolean"
+          }
+        }
+      },
+      "LoginRequest": {
+        "type": "object",
+        "required": [
+          "password"
+        ],
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A name for the token, e.g. \"Laptop\"."
+          },
+          "password": {
+            "type": "string"
+          },
+          "scopes": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "read, add, edit, review (default: all four)."
+          },
+          "username": {
+            "type": "string",
+            "description": "Leave out on a single-user server."
+          }
+        }
+      },
+      "LoginResponse": {
+        "type": "object",
+        "required": [
+          "token",
+          "id",
+          "scopes"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "token": {
+            "type": "string",
+            "description": "The API token; send it as `Authorization: Bearer <token>`."
+          }
+        }
+      },
+      "Mode": {
+        "type": "string",
+        "enum": [
+          "apply",
+          "propose",
+          "dry_run"
+        ]
+      },
+      "MoveCards": {
+        "type": "object",
+        "required": [
+          "cards",
+          "deck"
+        ],
+        "properties": {
+          "cards": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "deck": {
+            "type": "string",
+            "description": "Destination deck name."
+          },
+          "mode": {
+            "$ref": "#/components/schemas/Mode"
+          }
+        }
+      },
+      "NewDeck": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/Mode"
+          },
+          "name": {
+            "type": "string",
+            "description": "Full name, e.g. \"French::Verbs\"; missing parents are created too."
+          }
+        }
+      },
+      "NewNote": {
+        "type": "object",
+        "required": [
+          "deck",
+          "note_type",
+          "fields"
+        ],
+        "properties": {
+          "deck": {
+            "type": "string",
+            "description": "Deck name; it must exist (create it with POST /v1/decks)."
+          },
+          "fields": {
+            "type": "object",
+            "description": "Field name to value (HTML allowed).",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "note_type": {
+            "type": "string",
+            "description": "Note type name, e.g. \"Basic\" or \"Cloze\"."
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "NewNotes": {
+        "type": "object",
+        "required": [
+          "notes"
+        ],
+        "properties": {
+          "idempotency_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Repeat a request with the same key and it is not applied twice."
+          },
+          "mode": {
+            "$ref": "#/components/schemas/Mode"
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NewNote"
+            }
+          }
+        }
+      },
+      "NoteEdit": {
+        "type": "object",
+        "properties": {
+          "fields": {
+            "type": "object",
+            "description": "Fields to change, by name; others keep their value.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "mode": {
+            "$ref": "#/components/schemas/Mode"
+          },
+          "tags": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Replace the tags."
+          }
+        }
+      },
+      "NoteOut": {
+        "type": "object",
+        "required": [
+          "id",
+          "note_type",
+          "decks",
+          "fields",
+          "tags",
+          "cards"
+        ],
+        "properties": {
+          "cards": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "decks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "fields": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "id": {
+            "type": "string"
+          },
+          "note_type": {
+            "type": "string"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "NoteTypeOut": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "fields"
+        ],
+        "properties": {
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "\"standard\" or \"cloze\"."
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "ProposalOut": {
+        "type": "object",
+        "required": [
+          "id",
+          "from",
+          "created_at",
+          "summary"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "from": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "PullResult": {
+        "type": "object",
+        "required": [
+          "rows",
+          "cursor",
+          "more"
+        ],
+        "properties": {
+          "cursor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Pass this as `cursor` next time."
+          },
+          "more": {
+            "type": "boolean",
+            "description": "More rows are waiting: pull again."
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "Rows changed after `cursor`, oldest first; `row` is null for a deletion."
+          }
+        }
+      },
+      "PushBody": {
+        "type": "object",
+        "description": "Rows the client changed since its last push.",
+        "required": [
+          "rows"
+        ],
+        "properties": {
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "`{table, id, at_ms, row, base?}`; `row` is null for a deletion."
+          }
+        }
+      },
+      "PushResult": {
+        "type": "object",
+        "required": [
+          "applied",
+          "kept_server",
+          "missing_media"
+        ],
+        "properties": {
+          "applied": {
+            "type": "integer",
+            "description": "Rows written (or merged, for notes).",
+            "minimum": 0
+          },
+          "kept_server": {
+            "type": "integer",
+            "description": "Rows the server kept its own, newer version of.",
+            "minimum": 0
+          },
+          "missing_media": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Media files the server has a record of but not the file: upload them."
+          }
+        }
+      },
+      "ReviewCard": {
+        "type": "object",
+        "required": [
+          "id",
+          "question",
+          "answer",
+          "css",
+          "buttons",
+          "new",
+          "learning",
+          "review"
+        ],
+        "properties": {
+          "answer": {
+            "type": "string",
+            "description": "Back HTML."
+          },
+          "buttons": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ButtonOut"
+            }
+          },
+          "css": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "learning": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "new": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "question": {
+            "type": "string",
+            "description": "Front HTML."
+          },
+          "review": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "SuspendCards": {
+        "type": "object",
+        "required": [
+          "cards",
+          "suspend"
+        ],
+        "properties": {
+          "cards": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "mode": {
+            "$ref": "#/components/schemas/Mode"
+          },
+          "suspend": {
+            "type": "boolean",
+            "description": "true to suspend, false to unsuspend."
+          }
+        }
+      },
+      "Text": {
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        }
+      },
+      "TokenOut": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "scopes",
+          "decks"
+        ],
+        "properties": {
+          "decks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Deck names it is limited to; empty means all."
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "UndoRequest": {
+        "type": "object",
+        "required": [
+          "change_ids"
+        ],
+        "properties": {
+          "change_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Change ids from /v1/history."
+          },
+          "mode": {
+            "$ref": "#/components/schemas/Mode"
+          }
+        }
+      },
+      "WriteOut": {
+        "type": "object",
+        "required": [
+          "change_id",
+          "status",
+          "summary"
+        ],
+        "properties": {
+          "change_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "\"dry_run\", \"proposed\" or \"applied\". Token writes are proposed unless\nthe user turned on Auto mode for the token."
+          },
+          "summary": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "One line per change, as the user will see it."
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "token": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "A token from `nexti token create`, with scopes read, add, edit and review"
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "decks"
+    },
+    {
+      "name": "notes"
+    },
+    {
+      "name": "cards"
+    },
+    {
+      "name": "review"
+    },
+    {
+      "name": "changes",
+      "description": "Proposals, history and undo"
+    },
+    {
+      "name": "meta"
+    },
+    {
+      "name": "sync",
+      "description": "For Nexti apps: push and pull rows, media files"
+    }
+  ]
+}

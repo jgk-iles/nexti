@@ -25,6 +25,8 @@ const state = {
   agents: [],
   history: [],
   historyPos: 0,
+  tokens: [],
+  newSecret: null,
 };
 
 // ---------- small DOM helpers ----------
@@ -192,7 +194,7 @@ function studyTarget() {
 // ---------- rendering ----------
 function render() {
   document.body.classList.toggle('studying', state.screen === 'study');
-  for (const s of ['decks', 'study', 'add', 'proposals', 'history', 'pair']) {
+  for (const s of ['decks', 'study', 'add', 'proposals', 'history', 'tokens', 'sync', 'pair']) {
     document.getElementById('screen-' + s).classList.toggle('on', state.screen === s);
   }
   for (const b of document.querySelectorAll('.nav[data-screen]')) {
@@ -207,15 +209,19 @@ function render() {
   if (state.screen === 'pair') renderPair();
   if (state.screen === 'add') renderAdd();
   if (state.screen === 'history') renderHistory();
+  if (state.screen === 'tokens') renderTokens();
+  if (state.screen === 'sync') renderSync();
   renderHints();
 }
 
 function renderHints() {
   const hints = {
-    decks: [['J K', 'move'], ['← →', 'fold'], ['Enter', 'study'], ['A', 'add'], ['P', 'proposals'], ['C', 'pair'], ['Y', 'history'], ['I', 'import']],
+    decks: [['J K', 'move'], ['← →', 'fold'], ['Enter', 'study'], ['A', 'add'], ['P', 'proposals'], ['C', 'pair'], ['Y', 'history'], ['I', 'import'], ['E', 'export'], ['S', 'sync']],
     add: [['Ctrl Enter', 'add'], ['Tab', 'accept suggestion'], ['Esc', 'dismiss / back']],
     proposals: [['J K', 'move'], ['Enter', 'accept'], ['X', 'reject'], ['Space', 'flip'], ['A', 'accept all'], ['Esc', 'back']],
     history: [['J K', 'move'], ['Z', 'undo'], ['Esc', 'back']],
+    tokens: [['Esc', 'back']],
+    sync: [['Esc', 'back']],
     pair: [['Enter', 'send'], ['Shift Enter', 'new line'], ['Esc', 'stop / back']],
     study: [],
   }[state.screen];
@@ -237,6 +243,7 @@ function renderDecks() {
   const toolbar = h('div', { class: 'toolbar' },
     h('div', { class: 'title' }, 'Decks'),
     h('div', { class: 'grow' }),
+    h('button', { class: 'btn', onclick: exportPackage }, 'Export', kbd('E')),
     h('button', { class: 'btn', onclick: importPackage }, 'Import', kbd('I')),
   );
   if (!state.decks.length) {
@@ -776,6 +783,11 @@ async function importPackage() {
   }
 }
 
+async function exportPackage() {
+  const line = await call('export');
+  if (line) notify(line);
+}
+
 // ---------- history ----------
 async function loadHistory() {
   state.history = await call('history', { limit: 200 });
@@ -818,6 +830,59 @@ function renderHistory() {
   root.querySelector('.hrow.sel')?.scrollIntoView({ block: 'nearest' });
 }
 
+// ---------- API tokens ----------
+async function loadTokens() {
+  state.tokens = await call('tokens');
+  if (state.screen === 'tokens') renderTokens();
+}
+
+async function createToken(form) {
+  const scopes = [...form.querySelectorAll('input[name=scope]:checked')].map((i) => i.value);
+  try {
+    state.newSecret = await call('token_create', {
+      name: form.querySelector('[name=name]').value,
+      scopes,
+      decks: form.querySelector('[name=decks]').value.split(','),
+      auto: form.querySelector('[name=auto]').checked,
+    });
+  } catch (_) { return; }
+  await loadTokens();
+}
+
+async function revokeToken(id) {
+  try { await call('token_revoke', { id }); } catch (_) { return; }
+  notify('Token revoked');
+  await loadTokens();
+}
+
+function renderTokens() {
+  const root = document.getElementById('screen-tokens');
+  const check = (v, on) => h('label', {}, h('input', { type: 'checkbox', name: 'scope', value: v, checked: on }), v);
+  const form = h('form', { class: 'token-form', onsubmit: (e) => { e.preventDefault(); createToken(e.target); } },
+    h('label', {}, 'Name', h('input', { type: 'text', name: 'name', placeholder: 'e.g. My script' })),
+    h('label', {}, 'Limit to decks (optional, comma-separated)', h('input', { type: 'text', name: 'decks', placeholder: 'All decks' })),
+    h('div', { class: 'checks' }, check('read', true), check('add', false), check('edit', false), check('review', false)),
+    h('div', { class: 'checks' }, h('label', {}, h('input', { type: 'checkbox', name: 'auto' }), 'Apply its changes without review')),
+    h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'submit' }, 'Create token')),
+  );
+  const secret = state.newSecret && h('div', {},
+    h('div', { class: 'muted' }, 'Copy this token now. It is not shown again.'),
+    h('div', { class: 'secret' }, state.newSecret));
+  const rows = state.tokens.map((t) => h('div', { class: 'trow' },
+    h('div', { class: 'muted' }, t.id),
+    h('div', {}, t.name),
+    h('div', { class: 'muted' }, `${t.scopes.join(', ')} · ${t.decks.length ? t.decks.join(', ') : 'all decks'}${t.auto ? ' · no review' : ''}`),
+    h('button', { class: 'btn', onclick: () => revokeToken(t.id) }, 'Revoke'),
+  ));
+  root.replaceChildren(
+    h('div', { class: 'toolbar' }, h('div', { class: 'title' }, 'API tokens')),
+    h('div', { class: 'tokens' },
+      h('div', { class: 'muted' }, 'Tokens let scripts and remote agents use the Nexti API (nexti-server). Their changes arrive as proposals unless you let them apply without review.'),
+      form, secret || h('div'),
+      ...(rows.length ? rows : [h('div', { class: 'muted' }, 'No tokens yet.')])),
+  );
+}
+
 // ---------- keys ----------
 async function openAdd() {
   state.screen = 'add';
@@ -827,6 +892,8 @@ async function openAdd() {
 }
 
 function go(screen) {
+  if (screen === 'tokens') { state.newSecret = null; loadTokens(); }
+  if (screen === 'sync') loadSync();
   state.screen = screen;
   if (screen === 'history') loadHistory();
   if (screen !== 'study') state.notice = state.notice || null;
@@ -864,6 +931,8 @@ function handleKey(e) {
   if (key === 'a' && state.screen !== 'proposals') { e.preventDefault(); openAdd(); return; }
   if (key === 'c') { go('pair'); return; }
   if (key === 'i') { importPackage(); return; }
+  if (key === 'e' && state.screen === 'decks') { exportPackage(); return; }
+  if (key === 's' && state.screen === 'decks') { syncNow(); return; }
   if (key === 'y' && state.screen !== 'history') { go('history'); return; }
   if (state.screen === 'history') {
     const sel = state.history[state.historyPos];

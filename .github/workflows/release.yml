@@ -1,0 +1,123 @@
+name: Release
+
+# Push a tag like v0.1.0 to build everything and publish a GitHub release.
+# Run it by hand (Actions > Release > Run workflow) to build without
+# publishing: the files are kept as workflow artifacts.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  cli-and-server:
+    name: nexti and nexti-server (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x86_64, os: ubuntu-latest, exe: "" }
+          - { name: macos-arm64, os: macos-latest, exe: "" }
+          - { name: windows-x86_64, os: windows-latest, exe: ".exe" }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release -p nexti-server -p nexti-cli
+      - name: Package
+        shell: bash
+        run: |
+          dir="nexti-${{ matrix.name }}"
+          mkdir "$dir"
+          cp "target/release/nexti-server${{ matrix.exe }}" "target/release/nexti${{ matrix.exe }}" "$dir/"
+          cp README.md LICENSE docs/self-hosting.md "$dir/"
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            7z a "$dir.zip" "$dir" > /dev/null
+          else
+            tar czf "$dir.tar.gz" "$dir"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nexti-${{ matrix.name }}
+          path: nexti-${{ matrix.name }}.*
+
+  desktop:
+    name: desktop app (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x86_64, os: ubuntu-22.04, bundles: "deb,appimage" }
+          - { name: macos-arm64, os: macos-latest, bundles: "app,dmg" }
+          - { name: windows-x86_64, os: windows-latest, bundles: "nsis" }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev librsvg2-dev libayatana-appindicator3-dev patchelf
+      - name: Install the Tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
+      - name: Build
+        working-directory: crates/nexti-tauri
+        shell: bash
+        run: cargo tauri build --bundles ${{ matrix.bundles }} --config '{"bundle":{"active":true}}'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nexti-desktop-${{ matrix.name }}
+          path: |
+            target/release/bundle/deb/*.deb
+            target/release/bundle/appimage/*.AppImage
+            target/release/bundle/dmg/*.dmg
+            target/release/bundle/nsis/*.exe
+
+  docker:
+    name: server image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: docker/setup-buildx-action@v3
+      - if: startsWith(github.ref, 'refs/tags/v')
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/nexti-server:${{ github.ref_name }}
+            ghcr.io/${{ github.repository_owner }}/nexti-server:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  release:
+    name: publish
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [cli-and-server, desktop, docker]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp docs/openapi.json dist/
+          gh release create "${{ github.ref_name }}" dist/* \
+            --title "Nexti ${{ github.ref_name }}" \
+            --generate-notes \
+            --prerelease

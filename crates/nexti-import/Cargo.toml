@@ -27,3 +27,5 @@ time.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+zip.workspace = true
+serde_json.workspace = true
