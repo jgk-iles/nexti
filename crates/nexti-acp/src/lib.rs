@@ -25,13 +25,16 @@ use agent_client_protocol_schema::ProtocolVersion;
 use agent_client_protocol_schema::v1 as acp;
 use serde_json::{Value, json};
 
+pub mod registry;
+
 /// How to launch an agent.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AgentSpec {
     /// Shown in the UI and recorded as the actor on its proposals.
     pub name: String,
     pub command: String,
     pub args: Vec<String>,
+    #[serde(default)]
     pub env: Vec<(String, String)>,
 }
 
@@ -141,6 +144,10 @@ pub struct PermissionRequest {
     /// Pass back to [`Pairing::answer_permission`].
     pub id: u64,
     pub title: String,
+    /// What kind of action this is, for remembering "always" answers: the
+    /// tool's kind (read, edit, execute, fetch…) when the agent says, else
+    /// its title (an MCP tool's name, for example).
+    pub key: String,
     pub choices: Vec<PermissionChoice>,
 }
 
@@ -535,6 +542,14 @@ fn handle_message(shared: &Shared, msg: Value) {
                         .clone()
                         .or(known)
                         .unwrap_or_else(|| "Use a tool".into());
+                    let kind = req
+                        .tool_call
+                        .fields
+                        .kind
+                        .and_then(|k| serde_json::to_value(k).ok())
+                        .and_then(|v| v.as_str().map(str::to_owned))
+                        .filter(|k| k != "other");
+                    let key = kind.unwrap_or_else(|| title.clone());
                     let choices = req
                         .options
                         .iter()
@@ -550,6 +565,7 @@ fn handle_message(shared: &Shared, msg: Value) {
                     shared.emit(Event::Permission(PermissionRequest {
                         id: our_id,
                         title,
+                        key,
                         choices,
                     }));
                 }

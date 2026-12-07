@@ -4,7 +4,7 @@
 
 use std::sync::mpsc::Receiver;
 
-use nexti_acp::{AgentSpec, Event, NextiTools, Pairing, PermissionRequest};
+use nexti_acp::{Event, NextiTools, Pairing, PermissionRequest};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -74,7 +74,20 @@ impl PairState {
                 }
             }
             Event::Plan(steps) => self.entries.push(Entry::Plan(steps)),
-            Event::Permission(req) => self.permission = Some(req),
+            Event::Permission(req) => {
+                // Answered "always" before: answer the same way again.
+                match (crate::agents::auto_answer(&self.agent, &req), &self.session) {
+                    (Some((option, allow)), Some(s)) => {
+                        s.answer_permission(req.id, Some(&option));
+                        self.entries.push(Entry::Notice(format!(
+                            "{} {} (you chose always; change it under Agents)",
+                            if allow { "Allowed" } else { "Refused" },
+                            req.title
+                        )));
+                    }
+                    _ => self.permission = Some(req),
+                }
+            }
             Event::TurnEnded(reason) => {
                 self.busy = false;
                 self.permission = None;
@@ -271,7 +284,7 @@ pub struct AgentChoice {
 
 #[tauri::command]
 pub fn pair_agents() -> Vec<AgentChoice> {
-    AgentSpec::available()
+    crate::agents::all()
         .into_iter()
         .map(|s| AgentChoice {
             detail: format!("{} {}", s.command, s.args.join(" ")),
@@ -287,7 +300,7 @@ pub fn pair_state(state: State<AppState>) -> PairView {
 
 #[tauri::command]
 pub fn pair_start(app: AppHandle, state: State<AppState>, index: usize) -> Result<(), String> {
-    let spec = AgentSpec::available()
+    let spec = crate::agents::all()
         .into_iter()
         .nth(index)
         .ok_or("no such agent")?;
@@ -377,6 +390,9 @@ pub fn pair_answer(app: AppHandle, state: State<AppState>, option: Option<String
     if let Some(req) = pair.permission.take()
         && let Some(s) = &pair.session
     {
+        if let Some(o) = option.as_deref() {
+            crate::agents::remember(&pair.agent, &req, o);
+        }
         s.answer_permission(req.id, option.as_deref());
     }
     emit(&app, &pair);

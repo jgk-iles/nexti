@@ -85,6 +85,10 @@ pub struct ProposalView {
     summary: Vec<String>,
     /// Every change in the proposal, one per card or edit, for review.
     items: Vec<ItemView>,
+    /// Who proposed it, to turn on Auto mode for them.
+    actor: Actor,
+    /// Whether that actor's changes already apply without review.
+    auto: bool,
 }
 
 /// One change of a proposal: the core's `ProposalItem` plus its rendered
@@ -129,6 +133,20 @@ pub fn overview(state: State<AppState>) -> CmdResult<Overview> {
     let decks = inner.col.deck_list(now()).map_err(err)?;
     let offset = inner.col.clock().offset;
     let fmt = time::macros::format_description!("[day] [month repr:short] [hour]:[minute]");
+    let token_names: std::collections::HashMap<String, String> = inner
+        .col
+        .tokens()
+        .map_err(err)?
+        .into_iter()
+        .map(|t| (t.id, t.name))
+        .collect();
+    let who = |actor: &Actor| match actor {
+        Actor::Token { token_id } => token_names
+            .get(token_id)
+            .cloned()
+            .unwrap_or_else(|| actor_name(actor)),
+        _ => actor_name(actor),
+    };
     let proposals = inner
         .col
         .proposals()
@@ -136,7 +154,9 @@ pub fn overview(state: State<AppState>) -> CmdResult<Overview> {
         .into_iter()
         .map(|p| ProposalView {
             id: p.change.id,
-            who: actor_name(&p.change.actor),
+            who: who(&p.change.actor),
+            auto: inner.col.auto_mode(&p.change.actor).unwrap_or(false),
+            actor: p.change.actor.clone(),
             when: p
                 .created_at
                 .to_offset(offset)
@@ -152,6 +172,22 @@ pub fn overview(state: State<AppState>) -> CmdResult<Overview> {
         proposals,
         data_version,
     })
+}
+
+/// Let an agent or token apply its changes without review (Auto mode), or
+/// go back to proposing. Existing proposals still wait for review.
+#[tauri::command]
+pub fn set_auto_mode(state: State<AppState>, actor: Actor, on: bool) -> CmdResult<()> {
+    if actor == Actor::User {
+        return Err("your own changes always apply".into());
+    }
+    state
+        .inner
+        .lock()
+        .unwrap()
+        .col
+        .set_auto_mode(&actor, on)
+        .map_err(err)
 }
 
 /// Cheap check for writes by other processes (an agent over MCP, the CLI,

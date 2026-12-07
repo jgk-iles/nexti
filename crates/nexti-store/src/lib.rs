@@ -79,6 +79,7 @@ pub enum StoreError {
 pub type Result<T> = std::result::Result<T, StoreError>;
 
 mod agent;
+mod browse;
 mod collection;
 mod draft;
 mod history;
@@ -88,6 +89,7 @@ mod stats;
 mod sync;
 mod tokens;
 pub use agent::{AgentError, AgentResult, FieldValue, NoteView, Proposal, ProposalItem, Submitted};
+pub use browse::{Browse, BrowseRow};
 pub use collection::{Collection, DeckSummary, DueCountsView, StudyCard};
 pub use draft::{DraftField, DraftView, Suggested};
 pub use history::{HistoryEntry, actor_label};
