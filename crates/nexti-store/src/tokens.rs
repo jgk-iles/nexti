@@ -299,13 +299,13 @@ impl Collection {
                         return Err(forbidden("adding a note type needs the add scope"));
                     }
                 }
-                Op::SetDeckConfig { .. } | Op::Undo { .. } => {
+                Op::SetDeckConfig { .. } | Op::Undo { .. } | Op::UpdateNoteType { .. } => {
                     if !token.has(Scope::Edit) {
                         return Err(forbidden("this needs the edit scope"));
                     }
                     if limited {
                         return Err(forbidden(
-                            "a deck-limited token cannot change presets or undo",
+                            "a deck-limited token cannot change presets or note types, or undo",
                         ));
                     }
                 }
