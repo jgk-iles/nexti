@@ -61,7 +61,11 @@ or in a JSON MCP config (Claude Desktop and others):
 { "mcpServers": { "nexti": { "command": "nexti", "args": ["mcp"] } } }
 ```
 
-Tools: `list_decks`, `list_note_types`, `search_notes`, `get_note`, `add_notes`, `create_deck`, `update_note`, `preview_card`, `get_change`, `list_proposals`. Agents' writes don't touch the collection directly: they become proposals that you accept or reject in the desktop app (press **P**) or with `nexti proposals [accept|reject <id|all>]`. Adding notes to a deck that doesn't exist yet proposes the deck too. The app picks up new proposals while it's open.
+Tools: `list_decks`, `list_note_types`, `search_notes`, `search_syntax`, `stats`, `why_due`, `get_note`, `add_notes`, `create_deck`, `update_note`, `preview_card`, `get_change`, `list_proposals`, `history`, `undo_changes`. Agents' writes don't touch the collection directly: they become proposals that you accept or reject in the desktop app (press **P**) or with `nexti proposals [accept|reject <id|all>]`. Adding notes to a deck that doesn't exist yet proposes the deck too. The app picks up new proposals while it's open.
+
+## History and undo
+
+Every change is logged with who made it: you, an agent, or a token. See it in the app (press **Y**) or with `nexti history`, and undo with the Undo button, `nexti undo <id>…` or `nexti undo --last N`. An undo is refused when a later change touched the same notes or cards, so you never lose later work by accident; undo that one too. Imports can't be undone yet. Agents can undo too, but like any other agent write it arrives as a proposal.
 
 ## Pairing with your own agent (ACP)
 

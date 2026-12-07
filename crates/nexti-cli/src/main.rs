@@ -67,6 +67,24 @@ enum Command {
     },
     /// Explain in plain language why a card is due when it is.
     Why { card_id: String },
+    /// The change log: what changed, who changed it, and whether it can be
+    /// undone.
+    History {
+        /// How many changes to show.
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Undo changes by id (from `nexti history`), or the last N with --last.
+    Undo {
+        /// Change ids.
+        ids: Vec<String>,
+        /// Undo the newest N changes that can be undone.
+        #[arg(long)]
+        last: Option<usize>,
+    },
     /// Find notes with Anki search syntax, e.g. `nexti search "deck:French is:due"`.
     Search {
         query: String,
@@ -252,6 +270,59 @@ fn run(cli: Cli) -> Result<()> {
                 .with_context(|| format!("opening collection {}", collection.display()))?;
             let id = nexti_core::CardId(uuid::Uuid::parse_str(&card_id).context("not a card id")?);
             println!("{}", col.why_due(id, time::OffsetDateTime::now_utc())?);
+        }
+        Command::History { limit, json } => {
+            let col = Collection::open(&collection)
+                .with_context(|| format!("opening collection {}", collection.display()))?;
+            let entries = col.history(limit)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&entries)?);
+            } else if entries.is_empty() {
+                println!("No changes yet.");
+            }
+            if !json {
+                for e in entries {
+                    let at = e.at;
+                    println!(
+                        "{}  {:04}-{:02}-{:02} {:02}:{:02}Z  {:<8} {:<20} {}{}",
+                        e.id.0,
+                        at.year(),
+                        u8::from(at.month()),
+                        at.day(),
+                        at.hour(),
+                        at.minute(),
+                        e.status,
+                        e.actor,
+                        e.summary,
+                        if e.undoable { "" } else { "  (can't undo)" }
+                    );
+                }
+            }
+        }
+        Command::Undo { ids, last } => {
+            let mut col = Collection::open(&collection)
+                .with_context(|| format!("opening collection {}", collection.display()))?;
+            let mut ids = ids
+                .iter()
+                .map(|s| {
+                    uuid::Uuid::parse_str(s)
+                        .map(nexti_core::ChangeId)
+                        .context("not a change id")
+                })
+                .collect::<Result<Vec<_>>>()?;
+            if let Some(n) = last {
+                ids.extend(col.last_undoable(n)?);
+            }
+            anyhow::ensure!(!ids.is_empty(), "give change ids or --last N");
+            let set = col.undo_change_set(&ids, nexti_core::Actor::User)?;
+            let out = col.submit(
+                set,
+                nexti_core::ops::WriteMode::Apply,
+                time::OffsetDateTime::now_utc(),
+            )?;
+            for line in out.summary {
+                println!("{line}");
+            }
         }
         Command::Search {
             query,
