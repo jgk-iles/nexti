@@ -70,7 +70,14 @@
     return 0.2126 * lin(n >> 16) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255);
   }
 
+  // See chrome_repaint in src/chrome.rs: a see-through window can come up
+  // blank until something forces a full repaint.
+  function repaint() {
+    requestAnimationFrame(() => setTimeout(() => invoke('chrome_repaint').catch(() => {}), 120));
+  }
+
   function apply(c) {
+    const materialChanged = !current || current.material !== c.material;
     current = c;
     root.dataset.chrome = c.style;
     root.dataset.material = c.material;
@@ -100,6 +107,7 @@
       root.dataset.theme = luminance(c.palette.window) < 0.2 ? 'dark' : 'light';
     }
     placeButtons();
+    if (materialChanged) repaint();
     if (root.dataset.theme !== before) window.dispatchEvent(new Event('nexti-theme'));
   }
 
