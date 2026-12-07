@@ -34,6 +34,7 @@ serde_json = "1"
 uuid = { version = "1", features = ["v7", "serde"] }
 time = { version = "0.3", features = ["serde", "macros"] }
 fsrs = "7"
+regex = "1"
 math-core = "0.9"
 rusqlite = { version = "0.43", features = ["bundled", "collation"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }

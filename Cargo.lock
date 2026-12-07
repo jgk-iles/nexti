@@ -4371,6 +4371,7 @@ version = "0.0.1"
 dependencies = [
  "fsrs",
  "math-core",
+ "regex",
  "serde",
  "thiserror 2.0.21",
  "time",
