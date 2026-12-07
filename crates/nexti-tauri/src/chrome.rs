@@ -153,6 +153,28 @@ fn want_blur(style: Style) -> bool {
     }
 }
 
+/// Repaints the whole page once. In a transparent window on NVIDIA's
+/// proprietary driver (seen on Plasma 6.8, WebKitGTK 2.54, Wayland and X11
+/// alike) WebKitGTK drops its first full frame and only repaints what
+/// changes, so the window stays blank until it is resized. The page calls
+/// this after its first render and whenever the sidebar material changes;
+/// it grows the window by a pixel and back, which makes WebKit paint
+/// everything. Elsewhere it does nothing.
+#[tauri::command]
+pub async fn chrome_repaint(window: tauri::WebviewWindow) {
+    if !cfg!(target_os = "linux") || window.is_maximized().unwrap_or(false) {
+        return;
+    }
+    let Ok(size) = window.inner_size() else {
+        return;
+    };
+    let nudged = tauri::PhysicalSize::new(size.width + 1, size.height);
+    if window.set_size(nudged).is_ok() {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let _ = window.set_size(size);
+    }
+}
+
 /// Builds the main window for this desktop and registers the chrome state.
 pub fn build_main_window(app: &mut App) -> tauri::Result<()> {
     let style = Style::detect();
