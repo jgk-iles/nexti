@@ -1,4 +1,4 @@
-//! Commands behind the image occlusion mask editor (ui/occlusion.js). The
+//! Commands behind the image occlusion mask editor (ui/src/components/Occlusion.tsx). The
 //! shapes ↔ field text conversion and the note type live in the core, so the
 //! editor builds exactly the notes Anki and the MCP tools do.
 

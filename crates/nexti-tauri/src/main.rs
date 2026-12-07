@@ -3,14 +3,15 @@
 //!
 //! The Rust side is thin: Tauri commands that call the same
 //! `nexti_store::Collection` operations the CLI, REST, MCP and GPUI app use,
-//! plus ACP pairing from `nexti-acp`. The UI is plain HTML, CSS and JS in
-//! `ui/` (no Node build step). Cards render in a sandboxed iframe served from
+//! plus ACP pairing from `nexti-acp`. The UI is a React + TypeScript app in
+//! `ui/`, built by Vite into `ui/dist`. Cards render in a sandboxed iframe served from
 //! a private `nexti://` scheme with a strict CSP, like the GPUI card webview.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod agents;
 mod browse;
+mod chrome;
 mod commands;
 mod editor;
 mod markdown;
@@ -74,6 +75,7 @@ fn main() -> Result<()> {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| Ok(chrome::build_main_window(app)?))
         .register_uri_scheme_protocol("nexti", move |_ctx, req| {
             protocol::respond(req.uri().path(), &media_dir)
         })
@@ -83,6 +85,8 @@ fn main() -> Result<()> {
         })
         .invoke_handler(tauri::generate_handler![
             commands::config,
+            chrome::chrome,
+            chrome::chrome_repaint,
             commands::overview,
             commands::next_card,
             commands::answer,

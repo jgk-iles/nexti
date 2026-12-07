@@ -1,7 +1,7 @@
 /* Nexti "Quiet focus": one indigo accent on neutral surfaces that step
    lighter for depth. Dark and light are equals; the app follows the system
    unless NEXTI_THEME sets data-theme on <html>. Fonts are bundled and served
-   from nexti:// (see app.js), never the network. */
+   from nexti:// (see src/util.ts loadFonts), never the network. */
 
 :root, :root[data-theme="dark"] {
   --base: #0F1115; --sidebar: #0B0D10; --sidebar-line: #1C2028; --surface: #171A21;

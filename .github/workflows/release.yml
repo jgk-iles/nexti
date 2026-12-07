@@ -64,8 +64,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev librsvg2-dev libayatana-appindicator3-dev patchelf
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: crates/nexti-tauri/ui/package-lock.json
       - name: Install the Tauri CLI
         run: cargo install tauri-cli --version "^2" --locked
+      # beforeBuildCommand in tauri.conf.json builds the UI (npm ci && npm run build in ui/).
       - name: Build
         working-directory: crates/nexti-tauri
         shell: bash

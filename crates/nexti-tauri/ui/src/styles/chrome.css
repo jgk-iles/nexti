@@ -1,0 +1,165 @@
+/* Window chrome per desktop (src/chrome.rs, ui/src/actions/chrome.ts, ui/src/components/Chrome.tsx). <html> carries
+   data-chrome (gnome, kde, macos, windows, plain), data-material (solid,
+   blur, vibrancy, mica) and data-title-bar when the page draws the title
+   bar. Only the sidebar, title bar and window surfaces change here; the
+   screens keep Quiet focus, with the desktop's accent where it has one. */
+
+/* ---------- Title bar (hidden unless the page owns it) ---------- */
+.side-head, #titlebar { display: none; }
+:root[data-title-bar] { --tb-h: 46px; }
+:root[data-title-bar] .side-head {
+  display: flex; align-items: center; gap: 8px; flex: none;
+  height: var(--tb-h); margin: -18px -12px 6px; padding: 0 8px;
+}
+:root[data-title-bar] #titlebar { display: flex; align-items: center; flex: none; height: var(--tb-h); padding: 0 8px; }
+:root[data-title-bar] .screen { padding-top: 6px; }
+:root[data-title-bar] .brand { display: none; }
+.side-title { display: none; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; flex: 1; }
+.side-title .logo { width: 18px; height: 18px; border-radius: 5px; font-size: 11px; }
+.wbs { display: flex; align-items: center; gap: 6px; }
+.wbs:empty { display: none; }
+.wb { border: 0; padding: 0; background: none; color: var(--text); display: flex; align-items: center; justify-content: center; }
+.wb svg { width: 16px; height: 16px; stroke-width: 1.25; }
+/* While studying, the content's header bar carries the left buttons too. */
+body.studying #titlebar { padding: 0 8px; }
+
+/* Translucent sidebars: the window is see-through and the content opaque. */
+:root:not([data-material="solid"])[data-material] body { background: transparent; }
+:root[data-material] #main { background: var(--base); }
+
+/* ---------- GNOME: libadwaita split view ---------- */
+:root[data-chrome="gnome"] {
+  --base: #222226; --surface: #2e2e32; --raised: #38383d; --line: #3a3a40;
+  --sidebar: #2e2e32; --sidebar-line: rgba(0,0,6,.36); --nav-active: rgba(255,255,255,.10);
+  --text: #ffffff; --muted: rgba(255,255,255,.72); --subtle: rgba(255,255,255,.55);
+}
+@media (prefers-color-scheme: light) {
+  :root[data-chrome="gnome"]:not([data-theme="dark"]) {
+    --base: #fafafb; --surface: #ffffff; --raised: #f0f0f2; --line: #e1e1e5;
+    --sidebar: #ebebed; --sidebar-line: rgba(0,0,6,.07); --nav-active: rgba(0,0,6,.08);
+    --text: rgba(0,0,6,.8); --muted: rgba(0,0,6,.62); --subtle: rgba(0,0,6,.5);
+  }
+}
+:root[data-chrome="gnome"][data-theme="light"] {
+  --base: #fafafb; --surface: #ffffff; --raised: #f0f0f2; --line: #e1e1e5;
+  --sidebar: #ebebed; --sidebar-line: rgba(0,0,6,.07); --nav-active: rgba(0,0,6,.08);
+  --text: rgba(0,0,6,.8); --muted: rgba(0,0,6,.62); --subtle: rgba(0,0,6,.5);
+}
+:root[data-chrome="gnome"] body { background: transparent; }
+/* GTK draws the shadow around this; the page rounds the corners to match a
+   libadwaita window, and squares them when maximized. */
+:root[data-chrome="gnome"] #app { border-radius: 12px; overflow: hidden; background: var(--base); }
+:root[data-chrome="gnome"][data-maximized="true"] #app { border-radius: 0; }
+:root[data-chrome="gnome"] { --tb-h: 47px; }
+:root[data-chrome="gnome"] .side-title { display: flex; justify-content: center; font-weight: 700; }
+:root[data-chrome="gnome"] .side-title .logo { display: none; }
+:root[data-chrome="gnome"] #sidebar { padding-top: 18px; }
+:root[data-chrome="gnome"] .nav { border-radius: 6px; color: var(--text); padding: 9px 12px; }
+:root[data-chrome="gnome"] .nav svg { opacity: .8; }
+:root[data-chrome="gnome"] .nav:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
+:root[data-chrome="gnome"] .nav.active { background: var(--nav-active); font-weight: 600; }
+:root[data-chrome="gnome"] .agent-status { background: color-mix(in srgb, currentColor 6%, transparent); border-radius: 12px; }
+/* libadwaita window buttons: 24px circles, always faintly filled. */
+:root[data-chrome="gnome"] .wb {
+  width: 24px; height: 24px; border-radius: 50%; margin: 0 3px;
+  background: color-mix(in srgb, currentColor 10%, transparent); transition: background 120ms;
+}
+:root[data-chrome="gnome"] .wb:hover { background: color-mix(in srgb, currentColor 15%, transparent); }
+:root[data-chrome="gnome"] .wb:active { background: color-mix(in srgb, currentColor 30%, transparent); }
+:root[data-chrome="gnome"] .wb svg { stroke-width: 1.6; }
+:root[data-chrome="gnome"] .pill { border-radius: 999px; }
+
+/* ---------- KDE Plasma: Breeze, from the user's colour scheme ---------- */
+/* KWin draws the title bar. Defaults are Breeze Dark and Breeze Light;
+   --kde-* come from kdeglobals when there is one. */
+:root[data-chrome="kde"] {
+  --base: var(--kde-window, #202326); --surface: var(--kde-view, #141618);
+  --raised: color-mix(in srgb, var(--kde-window, #202326) 91%, var(--kde-text, #fcfcfc));
+  --line: color-mix(in srgb, var(--kde-window, #202326) 86%, var(--kde-text, #fcfcfc));
+  --sidebar: var(--kde-window, #202326);
+  --sidebar-line: color-mix(in srgb, var(--kde-window, #202326) 86%, var(--kde-text, #fcfcfc));
+  --text: var(--kde-text, #fcfcfc); --muted: var(--kde-muted, #a1a9b1); --subtle: var(--kde-muted, #a1a9b1);
+}
+@media (prefers-color-scheme: light) {
+  :root[data-chrome="kde"]:not([data-theme="dark"]) {
+    --base: var(--kde-window, #eff0f1); --surface: var(--kde-view, #ffffff);
+    --raised: color-mix(in srgb, var(--kde-window, #eff0f1) 90%, var(--kde-text, #232629));
+    --line: color-mix(in srgb, var(--kde-window, #eff0f1) 82%, var(--kde-text, #232629));
+    --sidebar: var(--kde-window, #eff0f1);
+    --sidebar-line: color-mix(in srgb, var(--kde-window, #eff0f1) 80%, var(--kde-text, #232629));
+    --text: var(--kde-text, #232629); --muted: var(--kde-muted, #707d8a); --subtle: var(--kde-muted, #707d8a);
+  }
+}
+:root[data-chrome="kde"][data-theme="light"] {
+  --base: var(--kde-window, #eff0f1); --surface: var(--kde-view, #ffffff);
+  --raised: color-mix(in srgb, var(--kde-window, #eff0f1) 90%, var(--kde-text, #232629));
+  --line: color-mix(in srgb, var(--kde-window, #eff0f1) 82%, var(--kde-text, #232629));
+  --sidebar: var(--kde-window, #eff0f1);
+  --sidebar-line: color-mix(in srgb, var(--kde-window, #eff0f1) 80%, var(--kde-text, #232629));
+  --text: var(--kde-text, #232629); --muted: var(--kde-muted, #707d8a); --subtle: var(--kde-muted, #707d8a);
+}
+:root[data-chrome="kde"] { --accent: var(--kde-selection, #3daee9); }
+:root[data-chrome="kde"] #sidebar { padding-top: 12px; }
+:root[data-chrome="kde"] .nav { border-radius: 4px; color: var(--text); border: 1px solid transparent; padding: 7px 10px; }
+/* Breeze's selection: a tinted fill with an accent outline. */
+:root[data-chrome="kde"] .nav:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+:root[data-chrome="kde"] .nav.active { background: color-mix(in srgb, var(--accent) 24%, transparent); border-color: var(--accent); }
+:root[data-chrome="kde"] .agent-status { border-radius: 6px; background: color-mix(in srgb, var(--surface) 70%, transparent); }
+:root[data-chrome="kde"][data-material="blur"] #sidebar { background: color-mix(in srgb, var(--sidebar) 72%, transparent); }
+
+/* ---------- macOS: sidebar material, traffic lights inline ---------- */
+:root[data-chrome="macos"] { --tb-h: 52px; }
+/* Room for the traffic lights, which the system draws at the top left. */
+:root[data-chrome="macos"] .side-head { padding-left: 84px; }
+:root[data-chrome="macos"] .nav { border-radius: 6px; padding: 6px 10px; font-size: 13px; color: var(--text); }
+:root[data-chrome="macos"] .nav svg { color: var(--accent); }
+:root[data-chrome="macos"] .nav:hover { background: none; }
+:root[data-chrome="macos"] .nav.active { background: color-mix(in srgb, var(--text) 10%, transparent); }
+:root[data-chrome="macos"] .agent-status { background: color-mix(in srgb, var(--text) 6%, transparent); }
+:root[data-chrome="macos"][data-material="vibrancy"] #sidebar { background: transparent; border-right-color: color-mix(in srgb, var(--text) 10%, transparent); }
+/* The overlay title bar also covers the content: keep it a drag area. */
+:root[data-chrome="macos"] #titlebar { height: var(--tb-h); }
+/* A forced macOS look on another OS (screenshots): draw stand-in lights. */
+:root[data-chrome="macos"][data-material="solid"] .side-head::before {
+  content: ""; position: absolute; left: 20px; width: 12px; height: 12px; border-radius: 50%;
+  background: #ff5f57; box-shadow: 20px 0 #febc2e, 40px 0 #28c840;
+}
+
+/* ---------- Windows 11: Mica, content on a raised layer ---------- */
+:root[data-chrome="windows"] { --tb-h: 40px; }
+:root[data-chrome="windows"] .side-head { padding: 0 16px; }
+:root[data-chrome="windows"] .side-title { display: flex; font-weight: 400; font-size: 12px; }
+:root[data-chrome="windows"] #sidebar { border-right: 0; padding-top: 18px; }
+:root[data-chrome="windows"] #titlebar { padding: 0; align-items: stretch; }
+:root[data-chrome="windows"] .wbs { gap: 0; align-self: stretch; align-items: stretch; }
+:root[data-chrome="windows"] .wb { width: 46px; height: 100%; transition: background 80ms; }
+:root[data-chrome="windows"] .wb svg { width: 10px; height: 10px; stroke-width: 1.1; }
+:root[data-chrome="windows"] .wb:hover { background: color-mix(in srgb, var(--text) 7%, transparent); }
+:root[data-chrome="windows"] .wb-close:hover { background: #c42b1c; color: #fff; }
+:root[data-chrome="windows"] .nav { border-radius: 4px; color: var(--text); position: relative; }
+:root[data-chrome="windows"] .nav:hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
+:root[data-chrome="windows"] .nav.active { background: color-mix(in srgb, var(--text) 8%, transparent); }
+/* NavigationView's selection pill. */
+:root[data-chrome="windows"] .nav.active::before {
+  content: ""; position: absolute; left: 0; top: 50%; width: 3px; height: 16px; margin-top: -8px;
+  border-radius: 2px; background: var(--accent);
+}
+:root[data-chrome="windows"] .agent-status { border-radius: 8px; background: color-mix(in srgb, var(--text) 5%, transparent); }
+:root[data-chrome="windows"] #main { background: transparent; }
+:root[data-chrome="windows"] .screen.on, :root[data-chrome="windows"] #hints { background: var(--base); }
+:root[data-chrome="windows"] .screen.on {
+  border-top-left-radius: 8px; border: 1px solid var(--line); border-width: 1px 0 0 1px;
+}
+:root[data-chrome="windows"] #hints { border-left: 1px solid var(--line); }
+:root[data-chrome="windows"] body.studying .screen.on { border-radius: 0; border-width: 1px 0 0; }
+:root[data-chrome="windows"] body.studying #hints { border-left: 0; }
+:root[data-chrome="windows"][data-material="mica"] #sidebar { background: transparent; }
+/* Without Mica (or forced on another OS), paint Mica's resting tint. */
+:root[data-chrome="windows"][data-material="solid"] body { background: #202020; }
+@media (prefers-color-scheme: light) {
+  :root[data-chrome="windows"][data-material="solid"]:not([data-theme="dark"]) body { background: #f3f3f3; }
+}
+:root[data-chrome="windows"][data-material="solid"][data-theme="light"] body { background: #f3f3f3; }
+:root[data-chrome="windows"][data-material="solid"] #sidebar { background: transparent; }
+:root[data-chrome="windows"] .side-head { position: relative; }
+:root[data-chrome="macos"] .side-head { position: relative; }
