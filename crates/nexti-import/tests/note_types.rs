@@ -137,6 +137,13 @@ fn adding_a_template_makes_cards_and_undo_removes_them() {
     let op = col.update_note_type_op("Basic", &edit).unwrap();
     let out = apply(&mut col, Actor::User, op);
     assert_eq!(out.status, "applied");
+    // History describes it against the note type as it was.
+    let entry = col.history_entry(out.change_id).unwrap().unwrap();
+    assert!(
+        entry.summary.contains("add 1 card type") && !entry.summary.contains("remove"),
+        "{}",
+        entry.summary
+    );
     let filled = notes
         .iter()
         .filter(|n| !n.fields["Back"].is_empty())
