@@ -97,6 +97,16 @@ pub struct PreviewArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+pub struct MarkTypedArgs {
+    /// The expected answer, as the card's {{type:…}} field holds it. May
+    /// list alternatives ("a; b"), optional words ("(yo) hablo") and word
+    /// choices ("él/ella").
+    pub expected: String,
+    /// What the learner typed.
+    pub typed: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
 pub struct ChangeArgs {
     /// The change id returned by add_notes or update_note.
     pub change_id: String,
@@ -283,6 +293,29 @@ impl NextiMcp {
             return Err("nothing to change: give fields and/or tags".into());
         }
         self.submit(&mut col, &client, ops, false, None)
+    }
+
+    #[tool(
+        description = "Mark a typed answer the way Nexti's study screen does: case, punctuation and spacing never count, accent slips and small typos are accepted with a note (per the user's typing settings), alternatives are accepted. Returns verdict (correct, accent, typo, wrong), accepted, suggested_rating (3 Good or 1 Again; the learner still chooses) and feedback_html. Nothing is saved."
+    )]
+    async fn mark_typed_answer(
+        &self,
+        Parameters(a): Parameters<MarkTypedArgs>,
+    ) -> Result<String, String> {
+        let col = self.open()?;
+        let opts = col.typing_options().map_err(err)?;
+        match nexti_core::typing::grade(&a.expected, &a.typed, opts) {
+            Some(g) => json(&serde_json::json!({
+                "verdict": g.verdict,
+                "accepted": g.accepted,
+                "suggested_rating": g.suggested_rating as u8,
+                "closest_answer": g.closest,
+                "accent_slips": g.accent_slips,
+                "edits": g.edits,
+                "feedback_html": g.feedback_html,
+            })),
+            None => Err("nothing was typed".into()),
+        }
     }
 
     #[tool(

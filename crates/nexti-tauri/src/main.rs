@@ -81,6 +81,7 @@ fn main() -> Result<()> {
             commands::overview,
             commands::next_card,
             commands::answer,
+            commands::mark_typed,
             commands::undo,
             commands::decide,
             commands::import,

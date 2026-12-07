@@ -76,6 +76,28 @@ struct AnswerUndo {
 }
 
 impl Collection {
+    /// How typed answers are marked (`nexti_core::typing`). Defaults to
+    /// forgiving with lenient accents.
+    pub fn typing_options(&self) -> Result<typing::TypingOptions> {
+        let v: Option<String> = self
+            .store
+            .conn
+            .query_row("SELECT value FROM settings WHERE key = 'typing'", [], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        Ok(v.and_then(|v| serde_json::from_str(&v).ok())
+            .unwrap_or_default())
+    }
+
+    pub fn set_typing_options(&mut self, opts: typing::TypingOptions) -> Result<()> {
+        self.store.conn.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('typing', ?1)",
+            params![serde_json::to_string(&opts)?],
+        )?;
+        Ok(())
+    }
+
     /// Open (or create) a collection file; media lives beside it.
     pub fn open(path: &Path) -> Result<Self> {
         Ok(Self {

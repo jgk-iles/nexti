@@ -17,12 +17,14 @@
 //! Media references stay relative (`<img src="cat.jpg">`); each client serves
 //! the collection's media folder as the page's base URL.
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
 use math_core::{LatexToMathML, MathCoreConfig, MathDisplay};
 
 use crate::model::{NoteType, NoteTypeKind};
+use crate::typing::{self, AccentRule, TypedGrade, TypingOptions};
 
 /// Everything a template can refer to for one card.
 pub struct CardContext<'a> {
@@ -41,6 +43,17 @@ pub struct RenderedCard {
     pub question: String,
     pub answer: String,
     pub css: String,
+    /// The card asks for a typed answer (`{{type:…}}`): what to mark it
+    /// against.
+    pub type_answer: Option<TypeAnswer>,
+}
+
+/// The expected answer of a `{{type:…}}` field.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypeAnswer {
+    pub expected: String,
+    /// `{{type:nc:…}}`: accents are not checked.
+    pub ignore_accents: bool,
 }
 
 impl RenderedCard {
@@ -48,6 +61,36 @@ impl RenderedCard {
     /// (Anki calls these empty cards).
     pub fn is_empty(&self) -> bool {
         is_blank(&self.question)
+    }
+
+    /// The answer side with what the learner typed marked in place of the
+    /// plain answer box, and the grade. Unchanged when the card has no
+    /// `{{type:…}}` field or nothing was typed.
+    pub fn answer_with_typed(
+        &self,
+        typed: &str,
+        mut opts: TypingOptions,
+    ) -> (String, Option<TypedGrade>) {
+        let Some(ta) = &self.type_answer else {
+            return (self.answer.clone(), None);
+        };
+        if ta.ignore_accents {
+            opts.accents = AccentRule::Ignore;
+        }
+        let Some(grade) = typing::grade(&ta.expected, typed, opts) else {
+            return (self.answer.clone(), None);
+        };
+        let plain = type_box(&ta.expected, Side::Answer);
+        let answer = match self.answer.find(&plain) {
+            Some(at) => format!(
+                "{}{}{}",
+                &self.answer[..at],
+                grade.feedback_html,
+                &self.answer[at + plain.len()..]
+            ),
+            None => self.answer.clone(),
+        };
+        (answer, Some(grade))
     }
 }
 
@@ -66,6 +109,7 @@ pub fn render_card(ctx: &CardContext<'_>) -> RenderedCard {
             question: msg.clone(),
             answer: msg,
             css: nt.css.clone(),
+            type_answer: None,
         };
     };
     let card_name = match nt.kind {
@@ -75,6 +119,7 @@ pub fn render_card(ctx: &CardContext<'_>) -> RenderedCard {
     let r = Renderer {
         ctx,
         card_name: &card_name,
+        type_answer: RefCell::new(None),
     };
     let question = r.render(&template.front, Side::Question(()), "");
     let answer = r.render(&template.back, Side::Answer, &question);
@@ -82,6 +127,7 @@ pub fn render_card(ctx: &CardContext<'_>) -> RenderedCard {
         question: finish(&question),
         answer: finish(&answer),
         css: nt.css.clone(),
+        type_answer: r.type_answer.into_inner(),
     }
 }
 
@@ -132,6 +178,8 @@ enum Side {
 struct Renderer<'a> {
     ctx: &'a CardContext<'a>,
     card_name: &'a str,
+    /// Set while rendering the answer side's `{{type:…}}` field.
+    type_answer: RefCell<Option<TypeAnswer>>,
 }
 
 impl Renderer<'_> {
@@ -185,6 +233,16 @@ impl Renderer<'_> {
         self.lookup(name).is_none_or(|v| is_blank(&v))
     }
 
+    fn type_field(&self, expected: &str, side: Side, ignore_accents: bool) -> String {
+        if side == Side::Answer {
+            self.type_answer.replace(Some(TypeAnswer {
+                expected: expected.to_owned(),
+                ignore_accents,
+            }));
+        }
+        type_box(expected, side)
+    }
+
     fn field(&self, tag: &str, side: Side, front: &str) -> String {
         let mut parts: Vec<&str> = tag.split(':').map(str::trim).collect();
         let name = parts.pop().unwrap_or_default();
@@ -199,7 +257,7 @@ impl Renderer<'_> {
         {
             parts.truncate(parts.len() - 2);
             let expected = cloze_answer_text(&value, self.ctx.ordinal as u32 + 1);
-            value = type_box(&expected, side);
+            value = self.type_field(&expected, side, false);
         }
         for filter in parts.iter().rev() {
             value = match *filter {
@@ -209,7 +267,11 @@ impl Renderer<'_> {
                 "kana" => furigana(&value, Ruby::Reading),
                 "kanji" => furigana(&value, Ruby::Base),
                 "hint" => hint(&value, name),
-                "type" => type_box(&strip_html(&value), side),
+                "type" => {
+                    // `type:nc:Field` (no combining marks): accents don't count.
+                    let nc = parts.first() == Some(&"nc") || parts.get(1) == Some(&"nc");
+                    self.type_field(&strip_html(&value), side, nc)
+                }
                 // Unknown filters (add-on ones) are skipped, keeping the value.
                 _ => value,
             };
@@ -814,6 +876,62 @@ mod tests {
         assert!(c.question.contains("Show B"));
         assert!(c.question.contains(r#"<input type="text" id="typeans""#));
         assert_eq!(c.answer, r#"<code id="typeans">cat</code>"#);
+    }
+
+    #[test]
+    fn typed_answers_are_marked_in_place() {
+        let nt = note_type(
+            NoteTypeKind::Standard,
+            &["F", "B"],
+            &[("{{F}} {{type:B}}", "{{F}}<hr>{{type:B}}<div>after</div>")],
+        );
+        let c = render(&nt, &["song", "canción"], 0);
+        let ta = c.type_answer.clone().unwrap();
+        assert_eq!(ta.expected, "canción");
+        assert!(!ta.ignore_accents);
+        let (html, grade) = c.answer_with_typed("cancion", TypingOptions::default());
+        let grade = grade.unwrap();
+        assert_eq!(grade.verdict, typing::Verdict::Accent);
+        assert!(html.starts_with("song<hr><style>"));
+        assert!(html.ends_with("</div><div>after</div>"));
+        assert!(!html.contains(r#"<code id="typeans">"#));
+        // Nothing typed: the plain answer, as before.
+        let (html, grade) = c.answer_with_typed("  ", TypingOptions::default());
+        assert_eq!(html, c.answer);
+        assert!(grade.is_none());
+    }
+
+    #[test]
+    fn typed_cloze_and_no_accent_filter() {
+        let nt = note_type(
+            NoteTypeKind::Cloze,
+            &["Text"],
+            &[(
+                "{{cloze:Text}}{{type:cloze:Text}}",
+                "{{cloze:Text}}{{type:cloze:Text}}",
+            )],
+        );
+        let c = render(&nt, &["Yo {{c1::hablo}} español"], 0);
+        assert_eq!(c.type_answer.unwrap().expected, "hablo");
+
+        let nt = note_type(
+            NoteTypeKind::Standard,
+            &["F", "B"],
+            &[("{{type:nc:B}}", "{{type:nc:B}}")],
+        );
+        let c = render(&nt, &["", "canción"], 0);
+        assert!(c.type_answer.as_ref().unwrap().ignore_accents);
+        let (_, g) = c.answer_with_typed("cancion", TypingOptions::default());
+        assert_eq!(g.unwrap().verdict, typing::Verdict::Correct);
+        // No type field: no grade.
+        let nt = note_type(NoteTypeKind::Standard, &["F"], &[("{{F}}", "{{F}}")]);
+        let c = render(&nt, &["x"], 0);
+        assert!(c.type_answer.is_none());
+        assert!(
+            c.answer_with_typed("x", TypingOptions::default())
+                .1
+                .is_none()
+        );
     }
 
     #[test]

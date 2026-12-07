@@ -6,6 +6,8 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use nexti_core::render::RenderedCard;
+use nexti_core::typing::Verdict;
 use nexti_core::{Actor, CardId, ChangeId, DeckId, Rating};
 use nexti_import::{ImportOptions, import_package};
 use nexti_store::{Collection, DeckSummary};
@@ -26,6 +28,8 @@ pub struct Inner {
     pub path: PathBuf,
     /// When the current card was shown, for the review's time taken.
     shown: Option<(CardId, Instant)>,
+    /// The current card as rendered, for marking a typed answer.
+    rendered: Option<(CardId, RenderedCard)>,
 }
 
 impl Inner {
@@ -34,6 +38,7 @@ impl Inner {
             col,
             path,
             shown: None,
+            rendered: None,
         }
     }
 }
@@ -145,6 +150,8 @@ pub struct CardView {
     ord: u32,
     /// The note type still has Anki's stock CSS: use Nexti's card style.
     nexti_style: bool,
+    /// The card asks for a typed answer (`{{type:…}}`).
+    typed: bool,
     buttons: Vec<ButtonView>,
     new: u32,
     learning: u32,
@@ -156,9 +163,11 @@ pub fn next_card(state: State<AppState>, deck: DeckId) -> CmdResult<Option<CardV
     let mut inner = state.inner.lock().unwrap();
     let next = inner.col.next_card(deck, now()).map_err(err)?;
     inner.shown = next.as_ref().map(|c| (c.card.id, Instant::now()));
+    inner.rendered = next.as_ref().map(|c| (c.card.id, c.rendered.clone()));
     Ok(next.map(|c| CardView {
         id: c.card.id,
         nexti_style: nexti_core::render::is_stock_css(&c.rendered.css),
+        typed: c.rendered.type_answer.is_some(),
         question: c.rendered.question,
         answer: c.rendered.answer,
         css: c.rendered.css,
@@ -181,6 +190,34 @@ pub fn next_card(state: State<AppState>, deck: DeckId) -> CmdResult<Option<CardV
         learning: c.counts.learning,
         review: c.counts.review,
     }))
+}
+
+#[derive(Serialize)]
+pub struct MarkedView {
+    /// The answer side with the typed answer marked.
+    answer: String,
+    verdict: Option<Verdict>,
+    accepted: bool,
+    /// The rating to preselect (1 or 3), if anything was typed.
+    suggested_rating: Option<u8>,
+}
+
+/// Mark what was typed into the current card's `{{type:…}}` box.
+#[tauri::command]
+pub fn mark_typed(state: State<AppState>, card: CardId, typed: String) -> CmdResult<MarkedView> {
+    let inner = state.inner.lock().unwrap();
+    let rendered = match &inner.rendered {
+        Some((id, r)) if *id == card => r,
+        _ => return Err("that card is no longer showing".into()),
+    };
+    let opts = inner.col.typing_options().map_err(err)?;
+    let (answer, grade) = rendered.answer_with_typed(&typed, opts);
+    Ok(MarkedView {
+        answer,
+        verdict: grade.as_ref().map(|g| g.verdict),
+        accepted: grade.as_ref().is_some_and(|g| g.accepted),
+        suggested_rating: grade.map(|g| g.suggested_rating as u8),
+    })
 }
 
 #[tauri::command]
