@@ -14,6 +14,7 @@ tauri-build = { version = "2.8", features = [] }
 [dependencies]
 nexti-core.workspace = true
 nexti-store.workspace = true
+nexti-sync.workspace = true
 nexti-import.workspace = true
 nexti-acp.workspace = true
 anyhow.workspace = true

@@ -88,7 +88,7 @@ People and apps can sign in for a token with `POST /v1/auth/login`. Agents that 
 
 ## Sync
 
-`nexti sync connect https://your-server --user joe` signs in, connects the local collection and uploads it. After that, `nexti sync` syncs and `nexti sync status` shows where things stand. Another device that connects to the same account downloads everything, media included.
+In the desktop app, open **Sync** (or press S on the deck list), enter the server address, your user name and password, and press Connect. From the command line, `nexti sync connect https://your-server --user joe` does the same: it signs in, connects the local collection and uploads it. After that, `nexti sync` syncs and `nexti sync status` shows where things stand. Another device that connects to the same account downloads everything, media included.
 
 Every change is recorded as it is written, so imports, study, undo and agent changes all sync. When two devices edit the same thing, the later edit wins. For notes this is decided field by field, so edits to different fields on two devices both survive. The other edit stays in history. Proposals sync too, so you can accept an agent's proposal on any device.
 

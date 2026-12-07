@@ -4591,6 +4591,7 @@ dependencies = [
  "nexti-core",
  "nexti-import",
  "nexti-store",
+ "nexti-sync",
  "pulldown-cmark",
  "serde",
  "serde_json",

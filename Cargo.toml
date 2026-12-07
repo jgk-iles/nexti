@@ -35,7 +35,8 @@ anyhow = "1"
 ureq = { version = "3", features = ["json"] }
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# Exact floats, so synced rows compare equal after a round trip.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 uuid = { version = "1", features = ["v4", "v7", "serde"] }
 time = { version = "0.3", features = ["serde", "serde-well-known", "macros"] }
 fsrs = "7"
