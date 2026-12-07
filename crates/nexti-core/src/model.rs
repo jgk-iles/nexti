@@ -71,6 +71,18 @@ pub struct DeckConfig {
     pub leech_threshold: u32,
     /// Suspend a card when it becomes a leech (otherwise only tag it).
     pub leech_suspend: bool,
+    /// Play a side's audio, video and speech when it appears (Anki's
+    /// "Don't play audio automatically", inverted).
+    #[serde(default = "yes")]
+    pub autoplay_audio: bool,
+    /// Replaying on the answer side also replays the question's audio (Anki's
+    /// "Skip question when replaying answer", inverted).
+    #[serde(default = "yes")]
+    pub replay_question_audio: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -177,6 +177,10 @@ pub struct CardView {
     ord: u32,
     /// The note type still has Anki's stock CSS: use Nexti's card style.
     nexti_style: bool,
+    /// Deck options: play audio when a side appears, and replay the
+    /// question's audio when replaying the answer.
+    autoplay: bool,
+    replay_question: bool,
     buttons: Vec<ButtonView>,
     new: u32,
     learning: u32,
@@ -191,6 +195,8 @@ pub fn next_card(state: State<AppState>, deck: DeckId) -> CmdResult<Option<CardV
     Ok(next.map(|c| CardView {
         id: c.card.id,
         nexti_style: nexti_core::render::is_stock_css(&c.rendered.css),
+        autoplay: c.autoplay_audio,
+        replay_question: c.replay_question_audio,
         question: c.rendered.question,
         answer: c.rendered.answer,
         css: c.rendered.css,

@@ -44,6 +44,29 @@ enum Command {
     },
     /// List decks with what is due today (new, learning, review).
     Decks,
+    /// Train FSRS on your review history for a preset (default: the default
+    /// preset) and show how much better it predicts your memory.
+    Optimize {
+        /// Preset name.
+        #[arg(long)]
+        preset: Option<String>,
+        /// Save the new parameters.
+        #[arg(long)]
+        save: bool,
+    },
+    /// Set the desired retention (0.70 to 0.99) of a preset.
+    Retention {
+        value: f32,
+        #[arg(long)]
+        preset: Option<String>,
+    },
+    /// Retention, workload forecast and card counts.
+    Stats {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Explain in plain language why a card is due when it is.
+    Why { card_id: String },
     /// Find notes with Anki search syntax, e.g. `nexti search "deck:French is:due"`.
     Search {
         query: String,
@@ -163,6 +186,73 @@ fn run(cli: Cli) -> Result<()> {
             }
         }
         Command::AcpTestAgent => unreachable!(),
+        Command::Optimize { preset, save } => {
+            let mut col = Collection::open(&collection)
+                .with_context(|| format!("opening collection {}", collection.display()))?;
+            let id = preset_id(&col, preset.as_deref())?;
+            let out = col.optimize_preset(id, save, nexti_core::Actor::User)?;
+            println!("Preset: {}", out.preset);
+            println!("Trained on {} reviews", out.items);
+            println!(
+                "Log loss {:.4} -> {:.4}, RMSE {:.2}% -> {:.2}%",
+                out.log_loss_before,
+                out.log_loss_after,
+                out.rmse_before * 100.0,
+                out.rmse_after * 100.0
+            );
+            println!(
+                "{}",
+                if out.saved {
+                    "Saved."
+                } else {
+                    "Not saved (run again with --save)."
+                }
+            );
+        }
+        Command::Retention { value, preset } => {
+            let mut col = Collection::open(&collection)
+                .with_context(|| format!("opening collection {}", collection.display()))?;
+            let id = preset_id(&col, preset.as_deref())?;
+            col.set_desired_retention(id, value, nexti_core::Actor::User)?;
+            println!("Desired retention set to {:.0}%.", value * 100.0);
+        }
+        Command::Stats { json } => {
+            let col = Collection::open(&collection)
+                .with_context(|| format!("opening collection {}", collection.display()))?;
+            let st = col.stats(time::OffsetDateTime::now_utc())?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&st)?);
+            } else {
+                println!(
+                    "Cards: {} new, {} learning, {} review, {} suspended",
+                    st.cards_new, st.cards_learning, st.cards_review, st.cards_suspended
+                );
+                match st.retention_30d {
+                    Some(r) => println!(
+                        "Retention (last 30 days): {:.1}% over {} reviews",
+                        r * 100.0,
+                        st.reviews_30d
+                    ),
+                    None => println!("Retention: no reviews in the last 30 days"),
+                }
+                for (name, r) in &st.targets {
+                    println!("Target for {name}: {:.0}%", r * 100.0);
+                }
+                println!(
+                    "Today: {} reviews in {:.1} minutes",
+                    st.reviews_today, st.minutes_today
+                );
+                let week: Vec<String> = st.forecast.iter().take(7).map(u32::to_string).collect();
+                println!("Due next 7 days: {}", week.join(" "));
+                println!("Due next 30 days: {}", st.forecast.iter().sum::<u32>());
+            }
+        }
+        Command::Why { card_id } => {
+            let col = Collection::open(&collection)
+                .with_context(|| format!("opening collection {}", collection.display()))?;
+            let id = nexti_core::CardId(uuid::Uuid::parse_str(&card_id).context("not a card id")?);
+            println!("{}", col.why_due(id, time::OffsetDateTime::now_utc())?);
+        }
         Command::Search {
             query,
             json,
@@ -287,6 +377,20 @@ fn run(cli: Cli) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// A preset by name; `None` means the default preset.
+fn preset_id(col: &Collection, name: Option<&str>) -> Result<Option<nexti_core::DeckConfigId>> {
+    let Some(name) = name else { return Ok(None) };
+    let configs = col.store().deck_configs()?;
+    configs
+        .iter()
+        .find(|c| c.name == name)
+        .map(|c| Some(c.id))
+        .ok_or_else(|| {
+            let names: Vec<_> = configs.iter().map(|c| c.name.as_str()).collect();
+            anyhow::anyhow!("no preset named {name:?}; presets: {names:?}")
+        })
 }
 
 fn default_collection() -> Result<PathBuf> {

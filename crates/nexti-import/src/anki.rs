@@ -63,6 +63,8 @@ pub struct AnkiDeckConfig {
     pub bury_interday: bool,
     pub leech_threshold: u32,
     pub leech_suspend: bool,
+    pub autoplay_audio: bool,
+    pub replay_question_audio: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -268,6 +270,8 @@ fn read_schema11(conn: &Connection) -> Result<Meta> {
                 leech_threshold: int(&lapse, "leechFails") as u32,
                 // Legacy leechAction: 0 suspend, 1 tag only.
                 leech_suspend: int(&lapse, "leechAction") == 0,
+                autoplay_audio: c.get("autoplay").and_then(Value::as_bool).unwrap_or(true),
+                replay_question_audio: c.get("replayq").and_then(Value::as_bool).unwrap_or(true),
             }
         })
         .collect();
@@ -383,6 +387,8 @@ fn read_schema18(conn: &Connection) -> Result<Meta> {
             leech_threshold: c.leech_threshold,
             // Protobuf LeechAction: 0 suspend, 1 tag only.
             leech_suspend: c.leech_action == 0,
+            autoplay_audio: !c.disable_autoplay,
+            replay_question_audio: !c.skip_question_when_replaying_answer,
         });
     }
 

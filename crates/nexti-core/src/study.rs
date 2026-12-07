@@ -66,6 +66,8 @@ pub fn default_config() -> DeckConfig {
         bury_interday_learning_siblings: false,
         leech_threshold: 8,
         leech_suspend: false,
+        autoplay_audio: true,
+        replay_question_audio: true,
     }
 }
 

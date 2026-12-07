@@ -169,6 +169,8 @@ impl Importer<'_, '_> {
                 bury_interday_learning_siblings: c.bury_interday,
                 leech_threshold: c.leech_threshold,
                 leech_suspend: c.leech_suspend,
+                autoplay_audio: c.autoplay_audio,
+                replay_question_audio: c.replay_question_audio,
             };
             self.tx.insert_deck_config(&config)?;
             self.map(Kind::DeckConfig, c.id, config.id.0)?;

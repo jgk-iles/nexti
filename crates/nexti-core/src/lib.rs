@@ -5,6 +5,7 @@
 pub mod draft;
 pub mod model;
 pub mod ops;
+pub mod optimizer;
 pub mod render;
 pub mod scheduler;
 pub mod search;
