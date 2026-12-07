@@ -65,12 +65,15 @@ pub enum StoreError {
     Version { found: u32 },
     #[error("corrupt value in {0}")]
     Corrupt(&'static str),
+    #[error("search: {0}")]
+    Search(#[from] nexti_core::search::SearchError),
 }
 
 pub type Result<T> = std::result::Result<T, StoreError>;
 
 mod agent;
 mod collection;
+mod search;
 pub use agent::{AgentError, AgentResult, NoteView, Proposal, Submitted};
 pub use collection::{Collection, DeckSummary, DueCountsView, StudyCard};
 

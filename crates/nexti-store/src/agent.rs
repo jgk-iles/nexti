@@ -272,11 +272,18 @@ impl Collection {
         Ok(())
     }
 
-    /// Search notes. Space-separated terms, all must match:
-    /// `deck:Name` (with subdecks), `tag:name`, `note:Type`, anything else is
-    /// a case-insensitive match on field text. The full Anki search syntax
-    /// comes with M3.1.
+    /// Notes with at least one card matching an Anki-style search (see
+    /// `nexti_core::search`), in collection order.
     pub fn search_notes(&self, query: &str, limit: usize) -> Result<Vec<NoteView>> {
+        let matched: std::collections::HashSet<NoteId> = self
+            .search_cards(query, OffsetDateTime::now_utc())?
+            .into_iter()
+            .map(|c| c.note)
+            .collect();
+        self.note_views(|id| matched.contains(&id), limit)
+    }
+
+    fn note_views(&self, keep: impl Fn(NoteId) -> bool, limit: usize) -> Result<Vec<NoteView>> {
         let note_types: HashMap<NoteTypeId, NoteType> = self
             .store
             .note_types()?
@@ -305,52 +312,26 @@ impl Collection {
                 }
             }
         }
-        let terms: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
         let mut out = Vec::new();
         for note in self.store.notes()? {
+            if out.len() >= limit {
+                break;
+            }
+            if !keep(note.id) {
+                continue;
+            }
             let Some(nt) = note_types.get(&note.note_type) else {
                 continue;
             };
             let (deck_names, cards) = note_decks.get(&note.id).cloned().unwrap_or_default();
-            let text = note
-                .fields
-                .iter()
-                .map(|f| strip_html(f).to_lowercase())
-                .collect::<Vec<_>>()
-                .join("\u{1f}");
-            let matches = terms.iter().all(|t| {
-                if let Some(d) = t.strip_prefix("deck:") {
-                    deck_names.iter().any(|n| {
-                        let n = n.to_lowercase();
-                        n == d || n.starts_with(&format!("{d}::"))
-                    })
-                } else if let Some(tag) = t.strip_prefix("tag:") {
-                    note.tags.iter().any(|x| {
-                        let x = x.to_lowercase();
-                        x == tag || x.starts_with(&format!("{tag}::"))
-                    })
-                } else if let Some(n) = t.strip_prefix("note:") {
-                    nt.name.to_lowercase() == n
-                } else {
-                    text.contains(t.as_str())
-                }
-            });
-            if !matches {
-                continue;
-            }
             out.push(note_view(&note, nt, deck_names, cards));
-            if out.len() >= limit {
-                break;
-            }
         }
         Ok(out)
     }
 
     pub fn note(&self, id: NoteId) -> AgentResult<NoteView> {
-        let id_str = id.0.to_string();
-        self.search_notes("", usize::MAX)?
-            .into_iter()
-            .find(|n| n.id.0.to_string() == id_str)
+        self.note_views(|n| n == id, 1)?
+            .pop()
             .ok_or_else(|| invalid("no such note"))
     }
 
