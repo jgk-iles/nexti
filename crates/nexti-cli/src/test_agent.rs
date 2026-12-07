@@ -142,6 +142,7 @@ pub fn run() {
                         "toolCall":{"toolCallId":"t1","title":"Propose a card"},
                         "options":[
                             {"optionId":"allow","name":"Allow","kind":"allow_once"},
+                            {"optionId":"always","name":"Always allow","kind":"allow_always"},
                             {"optionId":"reject","name":"Reject","kind":"reject_once"}]}}),
                 );
                 // Wait for the answer (ignore anything else meanwhile).
@@ -152,7 +153,8 @@ pub fn run() {
                         continue;
                     };
                     if m["id"] == json!(next_id) {
-                        allowed = m["result"]["outcome"]["optionId"] == "allow";
+                        let chosen = &m["result"]["outcome"]["optionId"];
+                        allowed = chosen == "allow" || chosen == "always";
                         break;
                     }
                 }

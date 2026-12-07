@@ -4425,7 +4425,9 @@ name = "nexti-acp"
 version = "0.0.1"
 dependencies = [
  "agent-client-protocol-schema",
+ "serde",
  "serde_json",
+ "ureq",
 ]
 
 [[package]]
