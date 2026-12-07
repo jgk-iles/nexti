@@ -21,8 +21,16 @@ export function themeChanged(): void {
   setState((s) => ({ themeTick: s.themeTick + 1 }));
 }
 
+// See chrome_repaint in src/chrome.rs: a see-through window can come up
+// blank until something forces a full repaint.
+function repaint(): void {
+  requestAnimationFrame(() => setTimeout(() => invoke('chrome_repaint').catch(() => {}), 120));
+}
+
 export function applyChrome(c: Chrome): void {
   const root = document.documentElement;
+  const prev = getState().chrome;
+  const materialChanged = !prev || prev.material !== c.material;
   root.dataset.chrome = c.style;
   root.dataset.material = c.material;
   root.toggleAttribute('data-title-bar', c.title_bar);
@@ -51,6 +59,7 @@ export function applyChrome(c: Chrome): void {
     root.dataset.theme = luminance(c.palette.window) < 0.2 ? 'dark' : 'light';
   }
   setState({ chrome: c });
+  if (materialChanged) repaint();
   if (root.dataset.theme !== before) themeChanged();
 }
 
