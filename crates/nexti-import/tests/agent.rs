@@ -299,3 +299,108 @@ fn create_deck_alone() {
     let list = col.deck_list(now).unwrap();
     assert!(list.iter().any(|d| d.name == "Japanese::Grammar"));
 }
+
+#[test]
+fn proposal_items_show_every_card_and_accept_or_reject_in_part() {
+    let (mut col, _m) = imported();
+    let now = OffsetDateTime::now_utc();
+    let note = |front: &str| (fields(&[("Front", front), ("Back", "b")]), vec![]);
+    let ops = col
+        .add_notes_ops(
+            "Spanish::Food",
+            "Basic",
+            vec![
+                note("el pan"),
+                note("la leche"),
+                note("el queso"),
+                note("la sal"),
+            ],
+        )
+        .unwrap();
+    // Two new decks, then four notes.
+    assert_eq!(ops.len(), 6);
+    let cs = change(claude(), ops);
+    let id = cs.id;
+    col.submit(cs, WriteMode::Apply, now).unwrap();
+
+    let p = col.proposals().unwrap().remove(0);
+    assert_eq!(p.items.len(), 6);
+    let cards: Vec<_> = p.items.iter().filter(|i| i.kind == "add_note").collect();
+    assert_eq!(cards.len(), 4);
+    let first = cards[0];
+    assert_eq!(first.deck.as_deref(), Some("Spanish::Food"));
+    assert_eq!(first.note_type.as_deref(), Some("Basic"));
+    assert_eq!(first.fields[0].name, "Front");
+    assert_eq!(first.fields[0].value, "el pan");
+    assert_eq!(first.fields[0].old, None);
+    assert_eq!(first.cards, 1);
+    assert!(first.preview.as_ref().unwrap().question.contains("el pan"));
+    // Previews stay out of what agents receive.
+    let json = serde_json::to_value(&p).unwrap();
+    assert!(json["items"][2].get("preview").is_none());
+
+    // Reject one card: it goes, the rest wait.
+    let leche = cards[1].index;
+    col.reject_items(id, &[leche]).unwrap();
+    let p = col.proposals().unwrap().remove(0);
+    assert_eq!(p.change.id, id);
+    assert_eq!(p.items.len(), 5);
+    assert!(!p.summary.iter().any(|s| s.contains("la leche")));
+
+    // Accept one card: its new decks come with it; the others still wait.
+    let pan = p
+        .items
+        .iter()
+        .find(|i| i.summary.contains("el pan"))
+        .unwrap()
+        .index;
+    col.accept_items(id, &[pan], now).unwrap();
+    assert_eq!(col.search_notes("deck:Spanish::Food", 10).unwrap().len(), 1);
+    let p = col.proposals().unwrap().remove(0);
+    assert_eq!(p.items.len(), 2);
+    assert!(p.items.iter().all(|i| i.kind == "add_note"));
+
+    // Accepting the rest finishes the proposal.
+    let rest: Vec<usize> = p.items.iter().map(|i| i.index).collect();
+    col.accept_items(id, &rest, now).unwrap();
+    assert_eq!(col.proposal_count().unwrap(), 0);
+    assert_eq!(col.search_notes("deck:Spanish::Food", 10).unwrap().len(), 3);
+
+    // Rejecting a new deck drops the notes going into it.
+    let ops = col
+        .add_notes_ops("German::Food", "Basic", vec![note("das Brot")])
+        .unwrap();
+    let cs = change(claude(), ops);
+    let id = cs.id;
+    col.submit(cs, WriteMode::Apply, now).unwrap();
+    col.reject_items(id, &[1]).unwrap();
+    let p = col.proposals().unwrap().remove(0);
+    assert_eq!(p.items.len(), 1);
+    assert_eq!(p.items[0].kind, "create_deck");
+    assert!(col.accept_items(id, &[7], now).is_err());
+}
+
+#[test]
+fn edit_items_show_old_and_new_values() {
+    let (mut col, _m) = imported();
+    let now = OffsetDateTime::now_utc();
+    let note = col
+        .search_notes("deck:Science::Physics", 1)
+        .unwrap()
+        .remove(0);
+    let old_front = note.fields["Front"].clone();
+    let edit = Op::UpdateNoteFields {
+        note: note.id,
+        fields: vec![format!("{old_front}!"), note.fields["Back"].clone()],
+    };
+    col.submit(change(claude(), vec![edit]), WriteMode::Apply, now)
+        .unwrap();
+    let item = col.proposals().unwrap().remove(0).items.remove(0);
+    assert_eq!(item.kind, "update_note");
+    assert_eq!(item.fields[0].old.as_deref(), Some(old_front.as_str()));
+    assert_eq!(item.fields[0].value, format!("{old_front}!"));
+    assert_eq!(
+        item.fields[1].old, None,
+        "unchanged fields have no old value"
+    );
+}

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use nexti_core::{Actor, CardId, ChangeId, DeckId, Rating};
 use nexti_import::{ImportOptions, import_package};
-use nexti_store::{Collection, DeckSummary};
+use nexti_store::{Collection, DeckSummary, ProposalItem};
 use serde::Serialize;
 use tauri::State;
 use tauri_plugin_dialog::DialogExt;
@@ -83,6 +83,37 @@ pub struct ProposalView {
     who: String,
     when: String,
     summary: Vec<String>,
+    /// Every change in the proposal, one per card or edit, for review.
+    items: Vec<ItemView>,
+}
+
+/// One change of a proposal: the core's `ProposalItem` plus its rendered
+/// card, which the core leaves out of serialized output.
+#[derive(Serialize)]
+pub struct ItemView {
+    #[serde(flatten)]
+    item: ProposalItem,
+    preview: Option<PreviewView>,
+}
+
+#[derive(Serialize)]
+pub struct PreviewView {
+    question: String,
+    answer: String,
+    css: String,
+    nexti_style: bool,
+}
+
+impl From<ProposalItem> for ItemView {
+    fn from(mut item: ProposalItem) -> Self {
+        let preview = item.preview.take().map(|c| PreviewView {
+            nexti_style: nexti_core::render::is_stock_css(&c.css),
+            question: c.question,
+            answer: c.answer,
+            css: c.css,
+        });
+        Self { item, preview }
+    }
 }
 
 #[derive(Serialize)]
@@ -112,6 +143,7 @@ pub fn overview(state: State<AppState>) -> CmdResult<Overview> {
                 .format(fmt)
                 .unwrap_or_default(),
             summary: p.summary,
+            items: p.items.into_iter().map(ItemView::from).collect(),
         })
         .collect();
     let data_version = inner.col.data_version().map_err(err)?;
@@ -227,6 +259,23 @@ pub fn decide(state: State<AppState>, id: Option<ChangeId>, accept: bool) -> Cmd
         }
     }
     Ok(ids.len())
+}
+
+/// Accept or reject some changes of one proposal (by item index); the rest
+/// keep waiting for review.
+#[tauri::command]
+pub fn decide_items(
+    state: State<AppState>,
+    id: ChangeId,
+    items: Vec<usize>,
+    accept: bool,
+) -> CmdResult<()> {
+    let mut inner = state.inner.lock().unwrap();
+    if accept {
+        inner.col.accept_items(id, &items, now()).map_err(err)
+    } else {
+        inner.col.reject_items(id, &items).map_err(err)
+    }
 }
 
 /// Pick an `.apkg`/`.colpkg` and import it. Returns a line for the status

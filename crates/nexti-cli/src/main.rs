@@ -81,9 +81,21 @@ enum Command {
 #[derive(Subcommand)]
 enum ProposalAction {
     /// Apply a proposal (or `all`).
-    Accept { id: String },
+    Accept {
+        id: String,
+        /// Only these items (numbers from `nexti proposals`, e.g. 1,3);
+        /// the rest keep waiting.
+        #[arg(long, value_delimiter = ',')]
+        items: Vec<usize>,
+    },
     /// Discard a proposal (or `all`).
-    Reject { id: String },
+    Reject {
+        id: String,
+        /// Only these items (numbers from `nexti proposals`); the rest keep
+        /// waiting.
+        #[arg(long, value_delimiter = ',')]
+        items: Vec<usize>,
+    },
 }
 
 fn main() -> ExitCode {
@@ -213,16 +225,49 @@ fn run(cli: Cli) -> Result<()> {
                         p.change.id.0,
                         mcp::actor_name(&p.change.actor)
                     );
-                    for line in p.summary {
-                        println!("    {line}");
+                    for item in &p.items {
+                        println!("  {:>3}. {}", item.index + 1, item.summary);
+                        if item.kind == "add_note" || item.kind == "update_note" {
+                            for f in item
+                                .fields
+                                .iter()
+                                .filter(|f| !f.value.is_empty() || f.old.is_some())
+                            {
+                                match &f.old {
+                                    Some(old) => {
+                                        println!("         {}: {old} → {}", f.name, f.value)
+                                    }
+                                    None => println!("         {}: {}", f.name, f.value),
+                                }
+                            }
+                        }
                     }
                 }
                 return Ok(());
             };
-            let (id, accept) = match &action {
-                ProposalAction::Accept { id } => (id, true),
-                ProposalAction::Reject { id } => (id, false),
+            let (id, accept, items) = match &action {
+                ProposalAction::Accept { id, items } => (id, true, items),
+                ProposalAction::Reject { id, items } => (id, false, items),
             };
+            if !items.is_empty() {
+                anyhow::ensure!(id != "all", "--items needs one proposal id, not all");
+                let uuid = uuid::Uuid::parse_str(id).context("not a proposal id")?;
+                let id = nexti_core::ChangeId(uuid);
+                // Shown numbered from 1.
+                let indices: Vec<usize> = items.iter().map(|n| n.saturating_sub(1)).collect();
+                anyhow::ensure!(!items.contains(&0), "items are numbered from 1");
+                if accept {
+                    col.accept_items(id, &indices, time::OffsetDateTime::now_utc())?;
+                } else {
+                    col.reject_items(id, &indices)?;
+                }
+                let verb = if accept { "Accepted" } else { "Rejected" };
+                println!(
+                    "{verb} {} item(s); the rest are still waiting.",
+                    items.len()
+                );
+                return Ok(());
+            }
             let ids: Vec<_> = if id == "all" {
                 pending.iter().map(|p| p.change.id).collect()
             } else {

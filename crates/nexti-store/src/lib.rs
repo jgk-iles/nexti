@@ -74,7 +74,7 @@ pub type Result<T> = std::result::Result<T, StoreError>;
 mod agent;
 mod collection;
 mod search;
-pub use agent::{AgentError, AgentResult, NoteView, Proposal, Submitted};
+pub use agent::{AgentError, AgentResult, FieldValue, NoteView, Proposal, ProposalItem, Submitted};
 pub use collection::{Collection, DeckSummary, DueCountsView, StudyCard};
 
 /// Folder holding a collection's media files: `<collection>.media` beside it.
@@ -367,6 +367,16 @@ impl Tx<'_> {
                 to_ms(OffsetDateTime::now_utc()),
                 undo.map(serde_json::Value::to_string),
             ],
+        )?;
+        Ok(())
+    }
+
+    /// Replace a pending change's ops (after part of it was accepted or
+    /// rejected).
+    pub fn set_change_ops(&self, id: ChangeId, ops: &[nexti_core::ops::Op]) -> Result<()> {
+        self.tx.execute(
+            "UPDATE changes SET ops = ?2 WHERE id = ?1",
+            params![id.0.to_string(), serde_json::to_string(ops)?],
         )?;
         Ok(())
     }

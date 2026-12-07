@@ -346,6 +346,7 @@ impl NextiMcp {
                     "change_id": p.change.id.0.to_string(),
                     "from": actor_name(&p.change.actor),
                     "summary": p.summary,
+                    "items": p.items,
                 })
             })
             .collect();
