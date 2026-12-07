@@ -548,3 +548,274 @@ async fn export_downloads() {
         assert_eq!(res.status(), want, "{uri}");
     }
 }
+
+fn form(pairs: &[(&str, &str)]) -> String {
+    let enc = |s: &str| -> String {
+        s.bytes()
+            .map(|b| match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                    (b as char).to_string()
+                }
+                _ => format!("%{b:02X}"),
+            })
+            .collect()
+    };
+    pairs
+        .iter()
+        .map(|(k, v)| format!("{}={}", enc(k), enc(v)))
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
+/// Accounts, then the OAuth flow a remote MCP client goes through: 401 with
+/// metadata, registration, sign-in page, code, PKCE token swap. Each user
+/// has their own collection.
+#[tokio::test]
+async fn accounts_and_oauth_sign_in() {
+    use nexti_server::Accounts;
+    let dir = tempfile::tempdir().unwrap();
+    let accounts = Accounts::multi(dir.path()).unwrap();
+    accounts.add_user("joe", "correct horse").unwrap();
+    accounts.add_user("amy", "battery staple").unwrap();
+    assert!(
+        accounts.add_user("Joe", "another one").is_err(),
+        "names are unique"
+    );
+    let router = app(AppState::new(accounts, RateLimit::per_minute(1000)));
+    let send = |req: Request<Body>| {
+        let router = router.clone();
+        async move {
+            let res = router.oneshot(req).await.unwrap();
+            let status = res.status();
+            let headers = res.headers().clone();
+            let bytes = to_bytes(res.into_body(), 1 << 24).await.unwrap();
+            (status, headers, String::from_utf8_lossy(&bytes).to_string())
+        }
+    };
+
+    // An agent without a token is pointed at the metadata.
+    let (s, h, _) = send(
+        Request::post("/mcp")
+            .header("host", "localhost")
+            .header("content-type", "application/json")
+            .body(Body::from("{}"))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    let www = h["www-authenticate"].to_str().unwrap();
+    assert!(
+        www.contains("resource_metadata=\"http://localhost/.well-known/oauth-protected-resource\""),
+        "{www}"
+    );
+    let (_, _, meta) = send(
+        Request::get("/.well-known/oauth-protected-resource")
+            .header("host", "localhost")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    let meta: Value = serde_json::from_str(&meta).unwrap();
+    assert_eq!(meta["authorization_servers"][0], "http://localhost");
+    let (_, _, asm) = send(
+        Request::get("/.well-known/oauth-authorization-server")
+            .header("host", "localhost")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    let asm: Value = serde_json::from_str(&asm).unwrap();
+    assert_eq!(asm["code_challenge_methods_supported"][0], "S256");
+
+    // Register.
+    let (s, _, reg) = send(
+        Request::post("/oauth/register")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"redirect_uris": ["http://localhost:9999/cb"], "client_name": "Test agent"})
+                    .to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{reg}");
+    let client_id = serde_json::from_str::<Value>(&reg).unwrap()["client_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (s, _, _) = send(
+        Request::post("/oauth/register")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"redirect_uris": ["http://evil.example/cb"]}).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    // RFC 7636 test vector.
+    let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+    let challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+    let params = [
+        ("response_type", "code"),
+        ("client_id", client_id.as_str()),
+        ("redirect_uri", "http://localhost:9999/cb"),
+        ("code_challenge", challenge),
+        ("code_challenge_method", "S256"),
+        ("state", "xyz 1"),
+        ("scope", "read add"),
+    ];
+    let (s, _, html) = send(
+        Request::get(format!("/oauth/authorize?{}", form(&params)))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(html.contains("Connect Test agent to Nexti"), "{html}");
+    assert!(html.contains(r#"name="username""#));
+
+    let mut wrong = params.to_vec();
+    wrong.extend([("username", "joe"), ("password", "nope"), ("read", "1")]);
+    let post = |body: String| {
+        Request::post("/oauth/authorize")
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(Body::from(body))
+            .unwrap()
+    };
+    let (s, _, html) = send(post(form(&wrong))).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(html.contains("don&#39;t match"), "{html}");
+
+    let mut right = params.to_vec();
+    right.extend([
+        ("username", "joe"),
+        ("password", "correct horse"),
+        ("read", "1"),
+        ("add", "1"),
+    ]);
+    let (s, h, _) = send(post(form(&right))).await;
+    assert_eq!(s, StatusCode::SEE_OTHER);
+    let location = h["location"].to_str().unwrap().to_owned();
+    assert!(
+        location.starts_with("http://localhost:9999/cb?code="),
+        "{location}"
+    );
+    assert!(location.ends_with("&state=xyz%201"), "{location}");
+    let code = location
+        .split("code=")
+        .nth(1)
+        .unwrap()
+        .split('&')
+        .next()
+        .unwrap()
+        .to_owned();
+
+    let token_req = |verifier: &str| {
+        Request::post("/oauth/token")
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(Body::from(form(&[
+                ("grant_type", "authorization_code"),
+                ("code", &code),
+                ("redirect_uri", "http://localhost:9999/cb"),
+                ("client_id", &client_id),
+                ("code_verifier", verifier),
+            ])))
+            .unwrap()
+    };
+    let (s, _, out) = send(token_req("wrong-verifier-wrong-verifier-wrong-verifier")).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{out}");
+    // A failed swap uses the code up.
+    let (s, _, _) = send(token_req(verifier)).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    // Again, properly this time.
+    let (_, h, _) = send(post(form(&right))).await;
+    let location = h["location"].to_str().unwrap().to_owned();
+    let code2 = location
+        .split("code=")
+        .nth(1)
+        .unwrap()
+        .split('&')
+        .next()
+        .unwrap()
+        .to_owned();
+    let (s, _, out) = send(
+        Request::post("/oauth/token")
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(Body::from(form(&[
+                ("grant_type", "authorization_code"),
+                ("code", &code2),
+                ("redirect_uri", "http://localhost:9999/cb"),
+                ("client_id", &client_id),
+                ("code_verifier", verifier),
+            ])))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{out}");
+    let out: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(out["token_type"], "Bearer");
+    assert_eq!(out["scope"], "read add");
+    let joe = out["access_token"].as_str().unwrap().to_owned();
+
+    // Joe's token works in Joe's (empty) collection and writes as a proposal.
+    let bearer = |t: &str, req: axum::http::request::Builder| {
+        req.header("authorization", format!("Bearer {t}"))
+    };
+    let (s, _, out) = send(
+        bearer(&joe, Request::post("/v1/decks"))
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"name": "French"}).to_string()))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{out}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&out).unwrap()["status"],
+        "proposed"
+    );
+
+    // Amy signs in with the API and sees nothing of Joe's.
+    let (s, _, out) = send(
+        Request::post("/v1/auth/login")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"username": "amy", "password": "battery staple", "name": "Laptop"})
+                    .to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{out}");
+    let amy = serde_json::from_str::<Value>(&out).unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (_, _, props) = send(
+        bearer(&amy, Request::get("/v1/proposals"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(props, "[]");
+    let (_, _, props) = send(
+        bearer(&joe, Request::get("/v1/proposals"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert!(props.contains("French"), "{props}");
+    let (s, _, _) = send(
+        Request::post("/v1/auth/login")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"username": "amy", "password": "wrong"}).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    assert!(dir.path().join("users").read_dir().unwrap().count() == 2);
+}

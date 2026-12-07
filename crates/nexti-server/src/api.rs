@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, Query};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -472,9 +472,9 @@ async fn openapi() -> Json<utoipa::openapi::OpenApi> {
 
 #[utoipa::path(get, path = "/v1/decks", tag = "decks", security(("token" = [])),
     responses((status = 200, body = Vec<DeckOut>), (status = 401, body = ErrorBody)))]
-async fn list_decks(State(s): State<AppState>, auth: Auth) -> ApiResult<Vec<DeckOut>> {
+async fn list_decks(auth: Auth) -> ApiResult<Vec<DeckOut>> {
     auth.need(Scope::Read)?;
-    let mut col = s.col.lock().unwrap();
+    let mut col = auth.col().lock().unwrap();
     Ok(Json(
         col.deck_list(now())?
             .into_iter()
@@ -494,13 +494,9 @@ async fn list_decks(State(s): State<AppState>, auth: Auth) -> ApiResult<Vec<Deck
 #[utoipa::path(post, path = "/v1/decks", tag = "decks", security(("token" = [])),
     request_body = NewDeck,
     responses((status = 200, body = WriteOut), (status = 403, body = ErrorBody), (status = 422, body = ErrorBody)))]
-async fn create_deck(
-    State(s): State<AppState>,
-    auth: Auth,
-    Json(body): Json<NewDeck>,
-) -> ApiResult<WriteOut> {
+async fn create_deck(auth: Auth, Json(body): Json<NewDeck>) -> ApiResult<WriteOut> {
     auth.need(Scope::Add)?;
-    let mut col = s.col.lock().unwrap();
+    let mut col = auth.col().lock().unwrap();
     let ops = col.create_deck_ops(&body.name)?;
     if ops.is_empty() {
         return Err(ApiError::invalid(format!(
@@ -513,9 +509,9 @@ async fn create_deck(
 
 #[utoipa::path(get, path = "/v1/note-types", tag = "notes", security(("token" = [])),
     responses((status = 200, body = Vec<NoteTypeOut>)))]
-async fn note_types(State(s): State<AppState>, auth: Auth) -> ApiResult<Vec<NoteTypeOut>> {
+async fn note_types(auth: Auth) -> ApiResult<Vec<NoteTypeOut>> {
     auth.need(Scope::Read)?;
-    let col = s.col.lock().unwrap();
+    let col = auth.col().lock().unwrap();
     Ok(Json(
         col.store()
             .note_types()?
@@ -546,13 +542,9 @@ fn note_out(n: nexti_store::NoteView) -> NoteOut {
 
 #[utoipa::path(get, path = "/v1/notes", tag = "notes", security(("token" = [])), params(SearchQuery),
     responses((status = 200, body = Vec<NoteOut>), (status = 422, body = ErrorBody)))]
-async fn search_notes(
-    State(s): State<AppState>,
-    auth: Auth,
-    Query(q): Query<SearchQuery>,
-) -> ApiResult<Vec<NoteOut>> {
+async fn search_notes(auth: Auth, Query(q): Query<SearchQuery>) -> ApiResult<Vec<NoteOut>> {
     auth.need(Scope::Read)?;
-    let col = s.col.lock().unwrap();
+    let col = auth.col().lock().unwrap();
     let n = limit(q.limit);
     // Deck-limited tokens: search more, then keep the notes they can see.
     let fetch = if auth.0.decks.is_empty() {
@@ -573,13 +565,9 @@ async fn search_notes(
 #[utoipa::path(get, path = "/v1/notes/{id}", tag = "notes", security(("token" = [])),
     params(("id" = String, Path, description = "Note id")),
     responses((status = 200, body = NoteOut), (status = 404, body = ErrorBody)))]
-async fn get_note(
-    State(s): State<AppState>,
-    auth: Auth,
-    Path(id): Path<String>,
-) -> ApiResult<NoteOut> {
+async fn get_note(auth: Auth, Path(id): Path<String>) -> ApiResult<NoteOut> {
     auth.need(Scope::Read)?;
-    let col = s.col.lock().unwrap();
+    let col = auth.col().lock().unwrap();
     let note = col
         .note(NoteId(parse_id(&id)?))
         .map_err(|_| ApiError::not_found("no such note"))?;
@@ -592,16 +580,12 @@ async fn get_note(
 #[utoipa::path(post, path = "/v1/notes", tag = "notes", security(("token" = [])),
     request_body = NewNotes,
     responses((status = 200, body = WriteOut), (status = 403, body = ErrorBody), (status = 422, body = ErrorBody)))]
-async fn add_notes(
-    State(s): State<AppState>,
-    auth: Auth,
-    Json(body): Json<NewNotes>,
-) -> ApiResult<WriteOut> {
+async fn add_notes(auth: Auth, Json(body): Json<NewNotes>) -> ApiResult<WriteOut> {
     auth.need(Scope::Add)?;
     if body.notes.is_empty() {
         return Err(ApiError::invalid("give at least one note"));
     }
-    let mut col = s.col.lock().unwrap();
+    let mut col = auth.col().lock().unwrap();
     let ops = body
         .notes
         .iter()
@@ -614,26 +598,21 @@ async fn add_notes(
     params(("id" = String, Path, description = "Note id")), request_body = NoteEdit,
     responses((status = 200, body = WriteOut), (status = 403, body = ErrorBody), (status = 422, body = ErrorBody)))]
 async fn edit_note(
-    State(s): State<AppState>,
     auth: Auth,
     Path(id): Path<String>,
     Json(body): Json<NoteEdit>,
 ) -> ApiResult<WriteOut> {
     auth.need(Scope::Edit)?;
-    let mut col = s.col.lock().unwrap();
+    let mut col = auth.col().lock().unwrap();
     let ops = col.update_note_ops(NoteId(parse_id(&id)?), &body.fields, body.tags)?;
     submit(&mut col, &auth.0, ops, body.mode, None)
 }
 
 #[utoipa::path(get, path = "/v1/cards", tag = "cards", security(("token" = [])), params(SearchQuery),
     responses((status = 200, body = Vec<CardOut>), (status = 422, body = ErrorBody)))]
-async fn search_cards(
-    State(s): State<AppState>,
-    auth: Auth,
-    Query(q): Query<SearchQuery>,
-) -> ApiResult<Vec<CardOut>> {
+async fn search_cards(auth: Auth, Query(q): Query<SearchQuery>) -> ApiResult<Vec<CardOut>> {
     auth.need(Scope::Read)?;
-    let col = s.col.lock().unwrap();
+    let col = auth.col().lock().unwrap();
     let mut out = Vec::new();
     for c in col.search_cards(&q.q, now())? {
         if out.len() == limit(q.limit) {
@@ -648,13 +627,9 @@ async fn search_cards(
 
 #[utoipa::path(post, path = "/v1/cards/move", tag = "cards", security(("token" = [])),
     request_body = MoveCards, responses((status = 200, body = WriteOut), (status = 403, body = ErrorBody)))]
-async fn move_cards(
-    State(s): State<AppState>,
-    auth: Auth,
-    Json(body): Json<MoveCards>,
-) -> ApiResult<WriteOut> {
+async fn move_cards(auth: Auth, Json(body): Json<MoveCards>) -> ApiResult<WriteOut> {
     auth.need(Scope::Edit)?;
-    let mut col = s.col.lock().unwrap();
+    let mut col = auth.col().lock().unwrap();
     let deck = col.deck_by_name(&body.deck)?;
     let ops = vec![Op::MoveCards {
         cards: card_ids(&body.cards)?,
@@ -665,13 +640,9 @@ async fn move_cards(
 
 #[utoipa::path(post, path = "/v1/cards/suspend", tag = "cards", security(("token" = [])),
     request_body = SuspendCards, responses((status = 200, body = WriteOut), (status = 403, body = ErrorBody)))]
-async fn suspend_cards(
-    State(s): State<AppState>,
-    auth: Auth,
-    Json(body): Json<SuspendCards>,
-) -> ApiResult<WriteOut> {
+async fn suspend_cards(auth: Auth, Json(body): Json<SuspendCards>) -> ApiResult<WriteOut> {
     auth.need(Scope::Edit)?;
-    let mut col = s.col.lock().unwrap();
+    let mut col = auth.col().lock().unwrap();
     let cards = card_ids(&body.cards)?;
     let op = if body.suspend {
         Op::Suspend { cards }
@@ -684,9 +655,9 @@ async fn suspend_cards(
 #[utoipa::path(get, path = "/v1/cards/{id}/why", tag = "cards", security(("token" = [])),
     params(("id" = String, Path, description = "Card id")),
     responses((status = 200, body = Text, description = "Why the card is due when it is, in plain language")))]
-async fn why_due(State(s): State<AppState>, auth: Auth, Path(id): Path<String>) -> ApiResult<Text> {
+async fn why_due(auth: Auth, Path(id): Path<String>) -> ApiResult<Text> {
     auth.need(Scope::Read)?;
-    let col = s.col.lock().unwrap();
+    let col = auth.col().lock().unwrap();
     let id = CardId(parse_id(&id)?);
     let card = col
         .card(id)
@@ -701,13 +672,9 @@ async fn why_due(State(s): State<AppState>, auth: Auth, Path(id): Path<String>) 
 
 #[utoipa::path(get, path = "/v1/review/next", tag = "review", security(("token" = [])), params(DeckQuery),
     responses((status = 200, body = Option<ReviewCard>, description = "The next card to study, or null when the deck is done for today")))]
-async fn review_next(
-    State(s): State<AppState>,
-    auth: Auth,
-    Query(q): Query<DeckQuery>,
-) -> ApiResult<Option<ReviewCard>> {
+async fn review_next(auth: Auth, Query(q): Query<DeckQuery>) -> ApiResult<Option<ReviewCard>> {
     auth.need(Scope::Review)?;
-    let mut col = s.col.lock().unwrap();
+    let mut col = auth.col().lock().unwrap();
     let deck = col.deck_by_name(&q.deck)?;
     if !auth.0.allows_deck_name(&deck.name) {
         return Err(ApiError::forbidden(
@@ -737,15 +704,11 @@ async fn review_next(
 
 #[utoipa::path(post, path = "/v1/review/answer", tag = "review", security(("token" = [])),
     request_body = AnswerIn, responses((status = 200, body = AnswerOut), (status = 422, body = ErrorBody)))]
-async fn review_answer(
-    State(s): State<AppState>,
-    auth: Auth,
-    Json(body): Json<AnswerIn>,
-) -> ApiResult<AnswerOut> {
+async fn review_answer(auth: Auth, Json(body): Json<AnswerIn>) -> ApiResult<AnswerOut> {
     auth.need(Scope::Review)?;
     let rating = Rating::from_number(body.rating)
         .ok_or_else(|| ApiError::invalid("rating must be 1 (Again) to 4 (Easy)"))?;
-    let mut col = s.col.lock().unwrap();
+    let mut col = auth.col().lock().unwrap();
     let id = CardId(parse_id(&body.card)?);
     let card = col
         .card(id)
@@ -763,9 +726,9 @@ async fn review_answer(
 
 #[utoipa::path(get, path = "/v1/stats", tag = "meta", security(("token" = [])),
     responses((status = 200, description = "Retention, 30-day forecast and card counts", body = Object)))]
-async fn stats(State(s): State<AppState>, auth: Auth) -> ApiResult<serde_json::Value> {
+async fn stats(auth: Auth) -> ApiResult<serde_json::Value> {
     auth.need(Scope::Read)?;
-    let col = s.col.lock().unwrap();
+    let col = auth.col().lock().unwrap();
     Ok(Json(
         serde_json::to_value(col.stats(now())?).map_err(ApiError::internal)?,
     ))
@@ -782,13 +745,9 @@ async fn search_syntax() -> Json<Text> {
 #[utoipa::path(get, path = "/v1/changes/{id}", tag = "changes", security(("token" = [])),
     params(("id" = String, Path, description = "Change id from a write")),
     responses((status = 200, body = ChangeOut), (status = 404, body = ErrorBody)))]
-async fn get_change(
-    State(s): State<AppState>,
-    auth: Auth,
-    Path(id): Path<String>,
-) -> ApiResult<ChangeOut> {
+async fn get_change(auth: Auth, Path(id): Path<String>) -> ApiResult<ChangeOut> {
     auth.need(Scope::Read)?;
-    let col = s.col.lock().unwrap();
+    let col = auth.col().lock().unwrap();
     let status = col
         .change_status(ChangeId(parse_id(&id)?))?
         .ok_or_else(|| ApiError::not_found("no such change"))?;
@@ -797,9 +756,9 @@ async fn get_change(
 
 #[utoipa::path(get, path = "/v1/proposals", tag = "changes", security(("token" = [])),
     responses((status = 200, body = Vec<ProposalOut>, description = "This token's changes waiting for review")))]
-async fn proposals(State(s): State<AppState>, auth: Auth) -> ApiResult<Vec<ProposalOut>> {
+async fn proposals(auth: Auth) -> ApiResult<Vec<ProposalOut>> {
     auth.need(Scope::Read)?;
-    let col = s.col.lock().unwrap();
+    let col = auth.col().lock().unwrap();
     let me = auth.0.actor();
     Ok(Json(
         col.proposals()?
@@ -817,18 +776,14 @@ async fn proposals(State(s): State<AppState>, auth: Auth) -> ApiResult<Vec<Propo
 
 #[utoipa::path(get, path = "/v1/history", tag = "changes", security(("token" = [])), params(LimitQuery),
     responses((status = 200, body = Vec<HistoryOut>, description = "The change log, newest first")))]
-async fn history(
-    State(s): State<AppState>,
-    auth: Auth,
-    Query(q): Query<LimitQuery>,
-) -> ApiResult<Vec<HistoryOut>> {
+async fn history(auth: Auth, Query(q): Query<LimitQuery>) -> ApiResult<Vec<HistoryOut>> {
     auth.need(Scope::Read)?;
     if !auth.0.decks.is_empty() {
         return Err(ApiError::forbidden(
             "a deck-limited token cannot read the whole history",
         ));
     }
-    let col = s.col.lock().unwrap();
+    let col = auth.col().lock().unwrap();
     Ok(Json(
         col.history(limit(q.limit))?
             .into_iter()
@@ -846,11 +801,7 @@ async fn history(
 
 #[utoipa::path(post, path = "/v1/undo", tag = "changes", security(("token" = [])),
     request_body = UndoRequest, responses((status = 200, body = WriteOut), (status = 422, body = ErrorBody)))]
-async fn undo(
-    State(s): State<AppState>,
-    auth: Auth,
-    Json(body): Json<UndoRequest>,
-) -> ApiResult<WriteOut> {
+async fn undo(auth: Auth, Json(body): Json<UndoRequest>) -> ApiResult<WriteOut> {
     auth.need(Scope::Edit)?;
     let ids = body
         .change_ids
@@ -860,7 +811,7 @@ async fn undo(
     if ids.is_empty() {
         return Err(ApiError::invalid("give at least one change id"));
     }
-    let mut col = s.col.lock().unwrap();
+    let mut col = auth.col().lock().unwrap();
     let set = col.undo_change_set(&ids, auth.0.actor())?;
     submit(&mut col, &auth.0, set.ops, body.mode, None)
 }
@@ -868,11 +819,7 @@ async fn undo(
 #[utoipa::path(get, path = "/v1/export", tag = "meta", security(("token" = [])), params(ExportQuery),
     responses((status = 200, description = "The package (application/zip)", content_type = "application/zip"),
         (status = 403, body = ErrorBody)))]
-async fn export(
-    State(s): State<AppState>,
-    auth: Auth,
-    Query(q): Query<ExportQuery>,
-) -> Result<Response, ApiError> {
+async fn export(auth: Auth, Query(q): Query<ExportQuery>) -> Result<Response, ApiError> {
     auth.need(Scope::Read)?;
     let full = match q.format.as_deref() {
         None | Some("apkg") => false,
@@ -882,7 +829,7 @@ async fn export(
     let limited = !auth.0.decks.is_empty();
     let tmp = tempfile::tempdir().map_err(ApiError::internal)?;
     let out = tmp.path().join("export.zip");
-    let col = s.col.lock().unwrap();
+    let col = auth.col().lock().unwrap();
     let name = if full {
         if limited || q.deck.is_some() {
             return Err(ApiError::forbidden(
@@ -1011,7 +958,8 @@ impl Modify for BearerAuth {
     paths(
         health, openapi, whoami, list_decks, create_deck, note_types, search_notes, get_note,
         add_notes, edit_note, search_cards, move_cards, suspend_cards, why_due, review_next,
-        review_answer, stats, search_syntax, get_change, proposals, history, undo, export
+        review_answer, stats, search_syntax, get_change, proposals, history, undo, export,
+        crate::oauth::login
     ),
     tags(
         (name = "decks"), (name = "notes"), (name = "cards"), (name = "review"),

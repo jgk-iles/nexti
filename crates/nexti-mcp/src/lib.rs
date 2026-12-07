@@ -17,9 +17,8 @@
 //!   limits apply.
 
 use std::collections::BTreeMap;
-use std::ops::{Deref, DerefMut};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 
 use nexti_core::ops::{ChangeSet, Op, WriteMode};
 use nexti_core::render::strip_html;
@@ -59,39 +58,20 @@ pub enum Access {
         via: AgentChannel,
     },
     Remote {
-        col: Arc<Mutex<Collection>>,
+        /// Finds the collection a token belongs to and checks the token.
+        resolve: Resolver,
     },
 }
+
+/// Maps a token secret to its collection and token, or None if it is not
+/// valid.
+pub type Resolver =
+    Arc<dyn Fn(&str) -> Result<Option<(Arc<Mutex<Collection>>, TokenInfo)>, String> + Send + Sync>;
 
 #[derive(Clone)]
 pub struct NextiMcp {
     access: Arc<Access>,
     tool_router: ToolRouter<Self>,
-}
-
-/// The collection for one call: opened for it, or the shared one, locked.
-enum Col<'a> {
-    Owned(Box<Collection>),
-    Locked(MutexGuard<'a, Collection>),
-}
-
-impl Deref for Col<'_> {
-    type Target = Collection;
-    fn deref(&self) -> &Collection {
-        match self {
-            Col::Owned(c) => c,
-            Col::Locked(c) => c,
-        }
-    }
-}
-
-impl DerefMut for Col<'_> {
-    fn deref_mut(&mut self) -> &mut Collection {
-        match self {
-            Col::Owned(c) => c,
-            Col::Locked(c) => c,
-        }
-    }
 }
 
 /// Who is making a call.
@@ -314,9 +294,22 @@ impl NextiMcp {
         })
     }
 
-    /// A server over a shared collection; every call needs a token.
+    /// A server over one shared collection; every call needs a token.
     pub fn remote(col: Arc<Mutex<Collection>>) -> Self {
-        Self::with_access(Access::Remote { col })
+        let resolve: Resolver = Arc::new(move |secret: &str| {
+            let token = col
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .verify_token(secret)
+                .map_err(err)?;
+            Ok(token.map(|t| (col.clone(), t)))
+        });
+        Self::with_access(Access::Remote { resolve })
+    }
+
+    /// A server where each token picks its own collection (one per user).
+    pub fn remote_with(resolve: Resolver) -> Self {
+        Self::with_access(Access::Remote { resolve })
     }
 
     pub fn with_access(access: Access) -> Self {
@@ -327,7 +320,10 @@ impl NextiMcp {
     }
 
     /// The collection and the caller for one request.
-    fn session(&self, ctx: &RequestContext<RoleServer>) -> Result<(Col<'_>, Caller), String> {
+    fn session(
+        &self,
+        ctx: &RequestContext<RoleServer>,
+    ) -> Result<(Arc<Mutex<Collection>>, Caller), String> {
         match &*self.access {
             Access::Local {
                 collection,
@@ -349,23 +345,19 @@ impl NextiMcp {
                         .unwrap_or_else(|| "MCP agent".into())
                 });
                 Ok((
-                    Col::Owned(Box::new(col)),
+                    Arc::new(Mutex::new(col)),
                     Caller {
                         actor: Actor::Agent { name, via: *via },
                         token: None,
                     },
                 ))
             }
-            Access::Remote { col } => {
+            Access::Remote { resolve } => {
                 let secret =
                     bearer(ctx).ok_or("this server needs an API token (Authorization: Bearer)")?;
-                let col = col.lock().unwrap_or_else(|e| e.into_inner());
-                let token = col
-                    .verify_token(&secret)
-                    .map_err(err)?
-                    .ok_or("unknown or revoked token")?;
+                let (col, token) = resolve(&secret)?.ok_or("unknown or revoked token")?;
                 Ok((
-                    Col::Locked(col),
+                    col,
                     Caller {
                         actor: token.actor(),
                         token: Some(token),
@@ -377,16 +369,20 @@ impl NextiMcp {
 
     #[tool(description = "List decks with today's due counts (new, learning, review).")]
     async fn list_decks(&self, ctx: RequestContext<RoleServer>) -> Result<String, String> {
-        let (mut col, who) = self.session(&ctx)?;
+        let (shared, who) = self.session(&ctx)?;
+        let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+        let col = &mut *guard;
         who.need(Scope::Read)?;
-        json(&decks(&mut col, &who)?)
+        json(&decks(col, &who)?)
     }
 
     #[tool(description = "List note types with their field names and card templates.")]
     async fn list_note_types(&self, ctx: RequestContext<RoleServer>) -> Result<String, String> {
-        let (col, who) = self.session(&ctx)?;
+        let (shared, who) = self.session(&ctx)?;
+        let guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+        let col = &*guard;
         who.need(Scope::Read)?;
-        json(&schema(&col)?)
+        json(&schema(col)?)
     }
 
     #[tool(
@@ -397,7 +393,9 @@ impl NextiMcp {
         Parameters(a): Parameters<SearchArgs>,
         ctx: RequestContext<RoleServer>,
     ) -> Result<String, String> {
-        let (col, who) = self.session(&ctx)?;
+        let (shared, who) = self.session(&ctx)?;
+        let guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+        let col = &*guard;
         who.need(Scope::Read)?;
         let n = a.limit.unwrap_or(50);
         let fetch = if who.token.as_ref().is_some_and(|t| !t.decks.is_empty()) {
@@ -425,7 +423,9 @@ impl NextiMcp {
         description = "Study statistics: true retention over the last 30 days, retention targets, cards by state, today's reviews and a 30-day due forecast."
     )]
     async fn stats(&self, ctx: RequestContext<RoleServer>) -> Result<String, String> {
-        let (col, who) = self.session(&ctx)?;
+        let (shared, who) = self.session(&ctx)?;
+        let guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+        let col = &*guard;
         who.need(Scope::Read)?;
         json(&col.stats(now()).map_err(err)?)
     }
@@ -438,9 +438,11 @@ impl NextiMcp {
         Parameters(a): Parameters<CardIdArgs>,
         ctx: RequestContext<RoleServer>,
     ) -> Result<String, String> {
-        let (col, who) = self.session(&ctx)?;
+        let (shared, who) = self.session(&ctx)?;
+        let guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+        let col = &*guard;
         who.need(Scope::Read)?;
-        let id = visible_card(&col, &who, &a.card_id)?;
+        let id = visible_card(col, &who, &a.card_id)?;
         col.why_due(id, now()).map_err(err)
     }
 
@@ -450,7 +452,9 @@ impl NextiMcp {
         Parameters(a): Parameters<NoteIdArgs>,
         ctx: RequestContext<RoleServer>,
     ) -> Result<String, String> {
-        let (col, who) = self.session(&ctx)?;
+        let (shared, who) = self.session(&ctx)?;
+        let guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+        let col = &*guard;
         who.need(Scope::Read)?;
         let note = col.note(NoteId(parse_id(&a.id)?)).map_err(err)?;
         if !note.decks.iter().all(|d| who.sees_deck(d)) {
@@ -470,12 +474,14 @@ impl NextiMcp {
         if a.notes.is_empty() {
             return Err("notes is empty".into());
         }
-        let (mut col, who) = self.session(&ctx)?;
+        let (shared, who) = self.session(&ctx)?;
+        let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+        let col = &mut *guard;
         let notes = a.notes.into_iter().map(|n| (n.fields, n.tags)).collect();
         let ops = col
             .add_notes_ops(&a.deck, &a.note_type, notes)
             .map_err(err)?;
-        submit(&mut col, &who, ops, a.dry_run, a.idempotency_key)
+        submit(col, &who, ops, a.dry_run, a.idempotency_key)
     }
 
     #[tool(
@@ -486,9 +492,11 @@ impl NextiMcp {
         Parameters(a): Parameters<CreateDeckArgs>,
         ctx: RequestContext<RoleServer>,
     ) -> Result<String, String> {
-        let (mut col, who) = self.session(&ctx)?;
+        let (shared, who) = self.session(&ctx)?;
+        let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+        let col = &mut *guard;
         let ops = col.create_deck_ops(&a.name).map_err(err)?;
-        submit(&mut col, &who, ops, false, None)
+        submit(col, &who, ops, false, None)
     }
 
     #[tool(
@@ -499,10 +507,12 @@ impl NextiMcp {
         Parameters(a): Parameters<UpdateNoteArgs>,
         ctx: RequestContext<RoleServer>,
     ) -> Result<String, String> {
-        let (mut col, who) = self.session(&ctx)?;
+        let (shared, who) = self.session(&ctx)?;
+        let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+        let col = &mut *guard;
         let id = NoteId(parse_id(&a.id)?);
         let ops = col.update_note_ops(id, &a.fields, a.tags).map_err(err)?;
-        submit(&mut col, &who, ops, false, None)
+        submit(col, &who, ops, false, None)
     }
 
     #[tool(
@@ -513,7 +523,9 @@ impl NextiMcp {
         Parameters(a): Parameters<PreviewArgs>,
         ctx: RequestContext<RoleServer>,
     ) -> Result<String, String> {
-        let (col, who) = self.session(&ctx)?;
+        let (shared, who) = self.session(&ctx)?;
+        let guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+        let col = &*guard;
         who.need(Scope::Read)?;
         let cards = col.preview_note(&a.note_type, &a.fields).map_err(err)?;
         json(
@@ -578,14 +590,16 @@ impl NextiMcp {
         &self,
         ctx: RequestContext<RoleServer>,
     ) -> Result<String, String> {
-        let (mut col, who) = self.session(&ctx)?;
+        let (shared, who) = self.session(&ctx)?;
+        let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+        let col = &mut *guard;
         if let Some(nt) = col.occlusion_note_type().map_err(err)? {
             return Err(format!("the collection already has one: {:?}", nt.name));
         }
         let ops = vec![Op::CreateNoteType {
             note_type: nexti_core::occlusion::stock_note_type(),
         }];
-        submit(&mut col, &who, ops, false, None)
+        submit(col, &who, ops, false, None)
     }
 
     #[tool(
@@ -596,7 +610,9 @@ impl NextiMcp {
         Parameters(a): Parameters<ChangeArgs>,
         ctx: RequestContext<RoleServer>,
     ) -> Result<String, String> {
-        let (col, who) = self.session(&ctx)?;
+        let (shared, who) = self.session(&ctx)?;
+        let guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+        let col = &*guard;
         who.need(Scope::Read)?;
         let status = col
             .change_status(ChangeId(parse_id(&a.change_id)?))
@@ -613,7 +629,9 @@ impl NextiMcp {
         Parameters(a): Parameters<HistoryArgs>,
         ctx: RequestContext<RoleServer>,
     ) -> Result<String, String> {
-        let (col, who) = self.session(&ctx)?;
+        let (shared, who) = self.session(&ctx)?;
+        let guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+        let col = &*guard;
         who.need(Scope::Read)?;
         if who.token.as_ref().is_some_and(|t| !t.decks.is_empty()) {
             return Err("a deck-limited token cannot read the whole history".into());
@@ -637,14 +655,18 @@ impl NextiMcp {
         if ids.is_empty() {
             return Err("give at least one change id".into());
         }
-        let (mut col, who) = self.session(&ctx)?;
+        let (shared, who) = self.session(&ctx)?;
+        let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+        let col = &mut *guard;
         let set = col.undo_change_set(&ids, who.actor.clone()).map_err(err)?;
-        submit(&mut col, &who, set.ops, false, None)
+        submit(col, &who, set.ops, false, None)
     }
 
     #[tool(description = "List changes waiting for the user's review.")]
     async fn list_proposals(&self, ctx: RequestContext<RoleServer>) -> Result<String, String> {
-        let (col, who) = self.session(&ctx)?;
+        let (shared, who) = self.session(&ctx)?;
+        let guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+        let col = &*guard;
         who.need(Scope::Read)?;
         let out: Vec<_> = col
             .proposals()
@@ -672,7 +694,9 @@ impl NextiMcp {
         Parameters(a): Parameters<ReviewNextArgs>,
         ctx: RequestContext<RoleServer>,
     ) -> Result<String, String> {
-        let (mut col, who) = self.session(&ctx)?;
+        let (shared, who) = self.session(&ctx)?;
+        let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+        let col = &mut *guard;
         who.need(Scope::Review)?;
         let deck = col.deck_by_name(&a.deck).map_err(err)?;
         if !who.sees_deck(&deck.name) {
@@ -698,9 +722,11 @@ impl NextiMcp {
         Parameters(a): Parameters<CardIdArgs>,
         ctx: RequestContext<RoleServer>,
     ) -> Result<String, String> {
-        let (col, who) = self.session(&ctx)?;
+        let (shared, who) = self.session(&ctx)?;
+        let guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+        let col = &*guard;
         who.need(Scope::Review)?;
-        let id = visible_card(&col, &who, &a.card_id)?;
+        let id = visible_card(col, &who, &a.card_id)?;
         let r = col.render(id).map_err(err)?;
         json(&serde_json::json!({
             "card_id": a.card_id,
@@ -718,9 +744,11 @@ impl NextiMcp {
         ctx: RequestContext<RoleServer>,
     ) -> Result<String, String> {
         let rating = Rating::from_number(a.rating).ok_or("rating must be 1 to 4")?;
-        let (mut col, who) = self.session(&ctx)?;
+        let (shared, who) = self.session(&ctx)?;
+        let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+        let col = &mut *guard;
         who.need(Scope::Review)?;
-        let id = visible_card(&col, &who, &a.card_id)?;
+        let id = visible_card(col, &who, &a.card_id)?;
         let out = col
             .answer(
                 id,
@@ -897,12 +925,14 @@ impl ServerHandler for NextiMcp {
         let body = match uri {
             "nexti://search-syntax" => nexti_core::search::SYNTAX_HELP.to_owned(),
             "nexti://schema" | "nexti://stats" | "nexti://decks" => {
-                let (mut col, who) = self.session(&ctx).map_err(fail)?;
+                let (shared, who) = self.session(&ctx).map_err(fail)?;
+                let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+                let col = &mut *guard;
                 who.need(Scope::Read).map_err(fail)?;
                 match uri {
-                    "nexti://schema" => json(&schema(&col).map_err(fail)?),
+                    "nexti://schema" => json(&schema(col).map_err(fail)?),
                     "nexti://stats" => json(&col.stats(now()).map_err(|e| fail(e.to_string()))?),
-                    _ => json(&decks(&mut col, &who).map_err(fail)?),
+                    _ => json(&decks(col, &who).map_err(fail)?),
                 }
                 .map_err(fail)?
             }
