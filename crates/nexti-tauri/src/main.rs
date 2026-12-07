@@ -11,6 +11,7 @@
 
 mod agents;
 mod browse;
+mod chrome;
 mod commands;
 mod editor;
 mod markdown;
@@ -74,6 +75,7 @@ fn main() -> Result<()> {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| Ok(chrome::build_main_window(app)?))
         .register_uri_scheme_protocol("nexti", move |_ctx, req| {
             protocol::respond(req.uri().path(), &media_dir)
         })
@@ -83,6 +85,7 @@ fn main() -> Result<()> {
         })
         .invoke_handler(tauri::generate_handler![
             commands::config,
+            chrome::chrome,
             commands::overview,
             commands::next_card,
             commands::answer,

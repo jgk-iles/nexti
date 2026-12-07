@@ -1025,6 +1025,8 @@ async function start() {
   if (cfg.theme) document.documentElement.dataset.theme = cfg.theme;
   loadFonts(cfg.resource_base);
   window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => { sendCard(); sendPreview(); });
+  // The desktop's dark mode changed (ui/chrome.js): restyle the card too.
+  window.addEventListener('nexti-theme', () => { sendCard(); sendPreview(); });
   for (const b of document.querySelectorAll('.nav[data-screen]')) {
     b.addEventListener('click', () => (b.dataset.screen === 'add' ? openAdd() : go(b.dataset.screen)));
   }
