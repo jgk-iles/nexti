@@ -110,6 +110,19 @@ pub struct PreviewArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+pub struct HistoryArgs {
+    /// How many changes to list, newest first (default 20).
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct UndoArgs {
+    /// Change ids from `history` to undo.
+    pub change_ids: Vec<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 pub struct ChangeArgs {
     /// The change id returned by add_notes or update_note.
     pub change_id: String,
@@ -358,6 +371,37 @@ impl NextiMcp {
             .map_err(err)?
             .ok_or("no change with that id")?;
         json(&serde_json::json!({ "change_id": a.change_id, "status": status }))
+    }
+
+    #[tool(
+        description = "The change log, newest first: what changed, who changed it (the user, an agent, a token), its status and whether it can be undone."
+    )]
+    async fn history(&self, Parameters(a): Parameters<HistoryArgs>) -> Result<String, String> {
+        let col = self.open()?;
+        json(&col.history(a.limit.unwrap_or(20)).map_err(err)?)
+    }
+
+    #[tool(
+        description = "Undo applied changes by id (from history). Refused if a later change touched the same notes or cards; include that one too. Creates a proposal the user accepts (or applies at once in Auto mode)."
+    )]
+    async fn undo_changes(
+        &self,
+        Parameters(a): Parameters<UndoArgs>,
+        client: Peer<RoleServer>,
+    ) -> Result<String, String> {
+        let mut col = self.open()?;
+        let ids = a
+            .change_ids
+            .iter()
+            .map(|s| parse_id(s).map(ChangeId))
+            .collect::<Result<Vec<_>, _>>()?;
+        if ids.is_empty() {
+            return Err("give at least one change id".into());
+        }
+        let set = col
+            .undo_change_set(&ids, self.actor(&client))
+            .map_err(err)?;
+        self.submit(&mut col, &client, set.ops, false, None)
     }
 
     #[tool(description = "List changes waiting for the user's review, from any agent.")]

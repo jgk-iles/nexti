@@ -404,3 +404,120 @@ fn edit_items_show_old_and_new_values() {
         "unchanged fields have no old value"
     );
 }
+
+#[test]
+fn history_shows_who_and_undo_puts_things_back() {
+    let (mut col, _m) = imported();
+    let now = OffsetDateTime::now_utc();
+    col.set_auto_mode(&claude(), true).unwrap();
+    let cards_before = col.store().cards().unwrap().len();
+    let add = col
+        .new_note_op(
+            "Japanese::Vocab",
+            "Cloze",
+            &fields(&[("Text", "{{c1::Zinc}} is element 30")]),
+            vec![],
+        )
+        .unwrap();
+    let added = col
+        .submit(change(claude(), vec![add]), WriteMode::Apply, now)
+        .unwrap();
+    let note = col.search_notes("zinc", 1).unwrap().remove(0);
+    let edit = Op::UpdateNoteFields {
+        note: note.id,
+        fields: vec!["{{c1::Zinc}} is element {{c2::30}}".into(), String::new()],
+    };
+    let edited = col
+        .submit(change(claude(), vec![edit]), WriteMode::Apply, now)
+        .unwrap();
+    assert_eq!(col.note(note.id).unwrap().cards, 2);
+
+    let history = col.history(10).unwrap();
+    assert_eq!(history[0].id, edited.change_id);
+    assert_eq!(history[1].id, added.change_id);
+    assert_eq!(history[0].actor, "agent Claude (MCP)");
+    assert!(history[0].undoable);
+    assert!(
+        history[1].summary.contains("Zinc"),
+        "{}",
+        history[1].summary
+    );
+
+    // The add can't be undone while the later edit stands.
+    let set = col
+        .undo_change_set(&[added.change_id], Actor::User)
+        .unwrap();
+    let err = col.submit(set, WriteMode::Apply, now).unwrap_err();
+    assert!(err.to_string().contains("later change"), "{err}");
+
+    // An agent's undo is a proposal.
+    col.set_auto_mode(&claude(), false).unwrap();
+    let set = col.undo_change_set(&[edited.change_id], claude()).unwrap();
+    let out = col.submit(set, WriteMode::Apply, now).unwrap();
+    assert_eq!(out.status, "proposed");
+    assert!(
+        out.summary[0].starts_with("Undo Edit note"),
+        "{:?}",
+        out.summary
+    );
+    col.reject(out.change_id).unwrap();
+
+    // Undoing both together, newest first, works for the user.
+    let ids = col.last_undoable(2).unwrap();
+    assert_eq!(ids, vec![edited.change_id, added.change_id]);
+    let set = col.undo_change_set(&ids, Actor::User).unwrap();
+    let out = col.submit(set, WriteMode::Apply, now).unwrap();
+    assert_eq!(out.status, "applied");
+    assert_eq!(col.store().cards().unwrap().len(), cards_before);
+    assert!(col.search_notes("zinc", 1).unwrap().is_empty());
+    let history = col.history(10).unwrap();
+    assert_eq!(history[0].actor, "you");
+    assert!(!history[0].undoable, "an undo itself is not undoable");
+    assert_eq!(
+        col.change_status(added.change_id).unwrap().as_deref(),
+        Some("undone")
+    );
+}
+
+#[test]
+fn undo_an_edit_restores_fields_and_cards() {
+    let (mut col, _m) = imported();
+    let now = OffsetDateTime::now_utc();
+    let note = col
+        .search_notes("deck:Japanese::Vocab", 1)
+        .unwrap()
+        .remove(0);
+    let card = col
+        .store()
+        .cards()
+        .unwrap()
+        .into_iter()
+        .find(|c| c.note == note.id)
+        .unwrap();
+    let mut edited_fields: Vec<String> = Vec::new();
+    for (i, _) in note.fields.iter().enumerate() {
+        edited_fields.push(format!("changed {i}"));
+    }
+    let edit = Op::UpdateNoteFields {
+        note: note.id,
+        fields: edited_fields,
+    };
+    let suspend = Op::Suspend {
+        cards: vec![card.id],
+    };
+    let out = col
+        .submit(
+            change(Actor::User, vec![edit, suspend]),
+            WriteMode::Apply,
+            now,
+        )
+        .unwrap();
+    assert_eq!(out.status, "applied");
+    assert_eq!(col.card(card.id).unwrap().queue, Queue::Suspended);
+
+    let set = col.undo_change_set(&[out.change_id], Actor::User).unwrap();
+    col.submit(set, WriteMode::Apply, now).unwrap();
+    let back = col.note(note.id).unwrap();
+    assert_eq!(back.fields, note.fields);
+    assert_eq!(col.card(card.id).unwrap().queue, card.queue);
+}
