@@ -71,8 +71,10 @@ pub type Result<T> = std::result::Result<T, StoreError>;
 
 mod agent;
 mod collection;
+mod draft;
 pub use agent::{AgentError, AgentResult, NoteView, Proposal, Submitted};
 pub use collection::{Collection, DeckSummary, DueCountsView, StudyCard};
+pub use draft::{DraftField, DraftView, Suggested};
 
 /// Folder holding a collection's media files: `<collection>.media` beside it.
 pub fn media_dir_for(collection: &Path) -> PathBuf {

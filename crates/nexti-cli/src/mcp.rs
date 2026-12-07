@@ -27,7 +27,10 @@ These tools work on the user's local collection. Call list_decks and list_note_t
 before adding notes, and search_notes to avoid duplicates. Field names are case-sensitive. \
 Use preview_card to check how a note renders. add_notes and update_note do not change the \
 collection directly: they create a proposal the user reviews and accepts in Nexti, unless \
-they turned on Auto mode for you. Tell the user when proposals are waiting. Cloze notes use \
+they turned on Auto mode for you. Tell the user when proposals are waiting. \
+When the user is writing a note in Nexti's Add screen, work on that note with them: read it \
+with get_editor_note and propose changes with suggest_editor_edit (they appear on the fields \
+for the user to accept); don't call add_notes for the note they are writing. Cloze notes use \
 {{c1::answer}} or {{c1::answer::hint}}; math is \\(inline\\) or \\[display\\] LaTeX.";
 
 #[derive(Clone)]
@@ -100,6 +103,19 @@ pub struct PreviewArgs {
 pub struct ChangeArgs {
     /// The change id returned by add_notes or update_note.
     pub change_id: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct SuggestEditArgs {
+    /// New values for fields of the note in the editor, by field name (from
+    /// get_editor_note). HTML is allowed. Fields left out are untouched.
+    #[serde(default)]
+    pub fields: BTreeMap<String, String>,
+    /// If given, replaces the note's tags.
+    pub tags: Option<Vec<String>>,
+    /// One short sentence on why, shown to the user beside the suggestion.
+    #[serde(default)]
+    pub reason: String,
 }
 
 #[derive(Serialize)]
@@ -309,6 +325,58 @@ impl NextiMcp {
             .map_err(err)?
             .ok_or("no change with that id")?;
         json(&serde_json::json!({ "change_id": a.change_id, "status": status }))
+    }
+
+    #[tool(
+        description = "Read the note the user is writing in Nexti's Add screen: note type, deck, fields in order, tags, how many cards it would make, likely duplicates, and your suggestions still waiting for the user. Returns open: false when no note is open."
+    )]
+    async fn get_editor_note(&self) -> Result<String, String> {
+        let col = self.open()?;
+        let Some(v) = col.draft_view().map_err(err)? else {
+            return json(&serde_json::json!({
+                "open": false,
+                "next": "The user has no note open. Use add_notes to propose new notes instead."
+            }));
+        };
+        json(&serde_json::json!({
+            "open": true,
+            "note_type": v.draft.note_type,
+            "cloze": v.cloze,
+            "deck": v.draft.deck,
+            "editing_existing_note": v.draft.editing.map(|id| id.0.to_string()),
+            "fields": v.fields.iter().map(|f| serde_json::json!({
+                "name": f.name, "value": f.value, "sticky": f.sticky,
+            })).collect::<Vec<_>>(),
+            "tags": v.draft.tags,
+            "cards": v.cards,
+            "duplicate_note_ids": v.duplicates.iter().map(|id| id.0.to_string()).collect::<Vec<_>>(),
+            "pending_suggestions": v.suggestions.iter().map(|s| serde_json::json!({
+                "from": actor_name(&s.actor), "fields": s.fields, "tags": s.tags, "reason": s.comment,
+            })).collect::<Vec<_>>(),
+        }))
+    }
+
+    #[tool(
+        description = "Suggest changes to the note the user is writing in Nexti's Add screen. Each changed field shows on that field for the user to accept or dismiss (written straight in if they enabled Auto mode for you). A new suggestion replaces your earlier one for the same fields. Use this, not add_notes, for the note in the editor."
+    )]
+    async fn suggest_editor_edit(
+        &self,
+        Parameters(a): Parameters<SuggestEditArgs>,
+        client: Peer<RoleServer>,
+    ) -> Result<String, String> {
+        if a.fields.is_empty() && a.tags.is_none() {
+            return Err("nothing to suggest: give fields and/or tags".into());
+        }
+        let mut col = self.open()?;
+        let out = col
+            .suggest_draft(self.actor(&client), a.fields, a.tags, a.reason)
+            .map_err(err)?;
+        let next = if out.status == "applied" {
+            "Written into the note (Auto mode is on for you)."
+        } else {
+            "Shown on the note; the user accepts or dismisses it."
+        };
+        json(&serde_json::json!({ "status": out.status, "next": next }))
     }
 
     #[tool(description = "List changes waiting for the user's review, from any agent.")]
