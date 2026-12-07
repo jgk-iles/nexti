@@ -21,6 +21,8 @@ fn err(e: impl std::fmt::Display) -> String {
 pub struct NoteTypeChoice {
     name: String,
     cloze: bool,
+    /// An image occlusion type: the Add screen shows the mask editor.
+    occlusion: bool,
     fields: Vec<String>,
 }
 
@@ -45,6 +47,9 @@ pub struct EditorView {
     draft: Draft,
     fields: Vec<DraftField>,
     cloze: bool,
+    /// The note type is image occlusion: its first two fields (Occlusion,
+    /// Image) are edited with the mask editor.
+    occlusion: bool,
     cards: usize,
     duplicates: usize,
     suggestions: Vec<SuggestionView>,
@@ -67,6 +72,7 @@ impl From<DraftView> for EditorView {
             draft: v.draft,
             fields: v.fields,
             cloze: v.cloze,
+            occlusion: false,
             cards: v.cards,
             duplicates: v.duplicates.len(),
         }
@@ -74,7 +80,19 @@ impl From<DraftView> for EditorView {
 }
 
 fn view(col: &nexti_store::Collection) -> CmdResult<Option<EditorView>> {
-    Ok(col.draft_view().map_err(err)?.map(EditorView::from))
+    let Some(v) = col.draft_view().map_err(err)? else {
+        return Ok(None);
+    };
+    let occlusion = col
+        .store()
+        .note_types()
+        .map_err(err)?
+        .iter()
+        .any(|nt| nt.name == v.draft.note_type && nexti_core::occlusion::is_occlusion_type(nt));
+    Ok(Some(EditorView {
+        occlusion,
+        ..EditorView::from(v)
+    }))
 }
 
 /// Note types and decks to choose from.
@@ -89,6 +107,7 @@ pub fn editor_choices(state: State<AppState>) -> CmdResult<Choices> {
             .into_iter()
             .map(|nt| NoteTypeChoice {
                 cloze: nt.kind == NoteTypeKind::Cloze,
+                occlusion: nexti_core::occlusion::is_occlusion_type(&nt),
                 fields: nt.fields.into_iter().map(|f| f.name).collect(),
                 name: nt.name,
             })

@@ -209,7 +209,7 @@ function build(root) {
     class: 'ed-tags', type: 'text', spellcheck: 'false', placeholder: 'Tags, separated by spaces',
     oninput: scheduleSave, onfocus: () => { ed.focused = '#tags'; }, onblur: () => { ed.focused = null; },
   });
-  const typeSel = h('select', { class: 'ed-select', 'aria-label': 'Note type', onchange: (e) => changeChoice('note_type', e.target.value) });
+  const typeSel = h('select', { class: 'ed-select', 'aria-label': 'Note type', onchange: (e) => edPickType(e.target.value) });
   const deckSel = h('select', { class: 'ed-select', 'aria-label': 'Deck', onchange: (e) => changeChoice('deck', e.target.value) });
   const frame = h('iframe', { title: 'Card preview', sandbox: 'allow-scripts', src: `${state.base}/card.html` });
   const panel = h('aside', { class: 'ed-panel' });
@@ -249,9 +249,62 @@ function build(root) {
   return parts;
 }
 
+// ---------- image occlusion ----------
+// For image occlusion note types, the first two fields (Occlusion, Image)
+// are edited with the mask editor (occlusion.js). Hidden .ed-input holders
+// keep their values, so currentDraft() and saving work as for any field.
+function edOcclusionBlock(occField, imgField) {
+  const occ = h('div', { class: 'ed-input', hidden: true, 'data-field': occField.name });
+  const img = h('div', { class: 'ed-input', hidden: true, 'data-field': imgField.name });
+  cleanInto(occ, occField.value);
+  cleanInto(img, imgField.value);
+  const host = h('div', { class: 'ed-io' });
+  const imageSrc = () => img.querySelector('img')?.getAttribute('src') || '';
+  const io = window.openOcclusionEditor(host, {
+    imageSrc: imageSrc(),
+    occlusionText: fieldHtml(occ),
+    onChange: (text) => { cleanInto(occ, text); scheduleSave(); },
+    onImage: (name) => {
+      cleanInto(img, `<img src="${name.replaceAll('"', '&quot;')}">`);
+      io.setImage(imageSrc());
+      scheduleSave();
+    },
+  });
+  // Re-read the holders when values change elsewhere (added, cleared,
+  // accepted suggestion).
+  ed.io = {
+    sync() {
+      if (io.lastImage !== imageSrc()) { io.lastImage = imageSrc(); io.setImage(imageSrc()); }
+      const text = fieldHtml(occ);
+      if (io.lastText !== text) { io.lastText = text; io.setOcclusionText(text); }
+    },
+  };
+  io.lastImage = imageSrc();
+  io.lastText = fieldHtml(occ);
+  return [
+    h('div', { class: 'ed-field', 'data-field': occField.name },
+      h('div', { class: 'ed-name' }, 'Image and masks',
+        h('span', { class: 'ed-hint' }, 'each mask, or group of masks, is one card')),
+      host, occ, h('div', { class: 'ed-slot' })),
+    h('div', { class: 'ed-field', 'data-field': imgField.name, hidden: true }, img, h('div', { class: 'ed-slot' })),
+  ];
+}
+
+/// The note type picker: "#io" adds Anki's image occlusion type first.
+async function edPickType(value) {
+  if (value === '#io') {
+    value = await call('occlusion_note_type');
+    ed.choices = await call('editor_choices');
+  }
+  changeChoice('note_type', value);
+}
+
 function buildFields() {
   const b = ed.built;
-  b.fieldsBox.replaceChildren(...ed.view.fields.map((f) => {
+  ed.io = null;
+  const io = ed.view.occlusion && ed.view.fields.length >= 2 && window.openOcclusionEditor;
+  const fields = io ? ed.view.fields.slice(2) : ed.view.fields;
+  b.fieldsBox.replaceChildren(...(io ? edOcclusionBlock(ed.view.fields[0], ed.view.fields[1]) : []), ...fields.map((f) => {
     const input = h('div', {
       class: 'ed-input', contenteditable: 'true', spellcheck: 'true', 'data-field': f.name,
       role: 'textbox', 'aria-multiline': 'true', 'aria-label': f.name,
@@ -307,7 +360,9 @@ function renderAdd(opts = {}) {
 
   // Choosers
   const opt = (value, label, selected) => h('option', { value, selected }, label);
-  b.typeSel.replaceChildren(...ed.choices.note_types.map((t) => opt(t.name, t.name, t.name === v.draft.note_type)));
+  b.typeSel.replaceChildren(...ed.choices.note_types.map((t) => opt(t.name, t.name, t.name === v.draft.note_type)),
+    ...(ed.choices.note_types.some((t) => t.occlusion) ? [] : [opt('#io', 'Image Occlusion (add)', false)]));
+  ed.io?.sync();
   b.deckSel.replaceChildren(...ed.choices.decks.map((d) => opt(d, d.replaceAll('::', ' / '), d === v.draft.deck)));
 
   // Suggestions under their fields
