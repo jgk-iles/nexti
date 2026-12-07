@@ -27,6 +27,8 @@ pub fn after_build(window: &WebviewWindow, chrome: &mut Chrome, blur: bool) {
                 return;
             };
             eprintln!("nexti: sidebar blur via {method}");
+            // Repaint so the compositor sees a commit with the new state.
+            w.queue_draw();
             let state = app.state::<ChromeState>();
             let chrome = {
                 let mut c = state.0.lock().unwrap();
@@ -187,7 +189,12 @@ fn portal_read(bus: &gio::DBusConnection, namespace: &str, key: &str) -> Option<
         .ok()
     };
     let mut value = call("ReadOne").or_else(|| call("Read"))?.child_value(0);
-    while let Some(inner) = value.as_variant() {
+    // Unwrap only real `v` boxes: asking GLib to unbox anything else logs a
+    // critical warning.
+    while value.type_() == glib::VariantTy::VARIANT {
+        let Some(inner) = value.as_variant() else {
+            break;
+        };
         value = inner;
     }
     Some(value)

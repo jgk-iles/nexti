@@ -32,7 +32,9 @@ focus, with the desktop's accent where it has one.
 - **KDE Plasma**: KWin's own title bar, sidebar colours from your colour
   scheme (`~/.config/kdeglobals`), and a translucent, blurred sidebar. Blur
   uses `ext-background-effect-v1` (KWin 6.7+), else KDE's older blur protocol
-  on Wayland, else `_KDE_NET_WM_BLUR_BEHIND_REGION` on X11.
+  on Wayland, else `_KDE_NET_WM_BLUR_BEHIND_REGION` on X11. On NVIDIA's
+  proprietary driver WebKitGTK leaves transparent windows blank, so the
+  sidebar stays solid there unless `NEXTI_SIDEBAR=blur`.
 - **GNOME**: a libadwaita-style header bar across sidebar and content, with
   window buttons where your button layout puts them. GTK keeps the shadow,
   rounded corners and resize borders. The sidebar stays solid, as in GNOME's
