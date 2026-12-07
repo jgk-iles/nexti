@@ -1,36 +1,35 @@
-//! Nexti server. The REST API and the MCP endpoint are peers over the same
-//! core operations; our own clients use only this public API.
+use std::path::PathBuf;
 
-use axum::{Json, Router, routing::get};
-use serde::Serialize;
-
-#[derive(Serialize)]
-struct Health {
-    status: &'static str,
-    version: &'static str,
-}
-
-async fn health() -> Json<Health> {
-    Json(Health {
-        status: "ok",
-        version: env!("CARGO_PKG_VERSION"),
-    })
-}
-
-fn app() -> Router {
-    Router::new().route("/health", get(health))
-    // M3: /v1/... REST routes with an OpenAPI spec
-    // M4: /mcp remote MCP endpoint (Streamable HTTP + OAuth)
-}
+use nexti_server::{ApiDoc, AppState, RateLimit, app};
+use utoipa::OpenApi;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
+    if std::env::args().nth(1).as_deref() == Some("--openapi") {
+        println!("{}", ApiDoc::openapi().to_pretty_json()?);
+        return Ok(());
+    }
+    let collection = std::env::args_os()
+        .nth(1)
+        .or_else(|| std::env::var_os("NEXTI_COLLECTION"))
+        .map(PathBuf::from)
+        .ok_or_else(|| {
+            anyhow::anyhow!("usage: nexti-server <collection> (or set NEXTI_COLLECTION)")
+        })?;
+    let per_minute = std::env::var("NEXTI_RATE_LIMIT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(300);
+    let state = AppState::open(&collection, RateLimit::per_minute(per_minute))?;
     let addr = std::env::var("NEXTI_ADDR").unwrap_or_else(|_| "127.0.0.1:7878".into());
     let listener = tokio::net::TcpListener::bind(&addr).await?;
-    tracing::info!("nexti-server listening on {addr}");
-    axum::serve(listener, app()).await?;
+    tracing::info!(
+        "nexti-server listening on {addr} for {}",
+        collection.display()
+    );
+    axum::serve(listener, app(state)).await?;
     Ok(())
 }

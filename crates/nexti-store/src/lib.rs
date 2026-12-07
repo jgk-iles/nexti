@@ -82,10 +82,12 @@ mod history;
 mod media;
 mod search;
 mod stats;
+mod tokens;
 pub use agent::{AgentError, AgentResult, FieldValue, NoteView, Proposal, ProposalItem, Submitted};
 pub use collection::{Collection, DeckSummary, DueCountsView, StudyCard};
 pub use history::{HistoryEntry, actor_label};
 pub use stats::{OptimizeOutcome, Stats};
+pub use tokens::{Scope, TokenInfo};
 
 /// Folder holding a collection's media files: `<collection>.media` beside it.
 pub fn media_dir_for(collection: &Path) -> PathBuf {

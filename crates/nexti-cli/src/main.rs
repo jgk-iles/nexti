@@ -117,6 +117,35 @@ enum Command {
         #[command(subcommand)]
         action: Option<ProposalAction>,
     },
+    /// API tokens for the REST API (nexti-server) and remote agents.
+    Token {
+        #[command(subcommand)]
+        action: TokenAction,
+    },
+}
+
+#[derive(Subcommand)]
+enum TokenAction {
+    /// Create a token and print its secret (shown once).
+    Create {
+        /// A name to recognise it by.
+        name: String,
+        /// What it may do: read, add, edit, review (comma-separated).
+        #[arg(long, value_delimiter = ',', default_value = "read")]
+        scopes: Vec<String>,
+        /// Limit it to these decks and their subdecks (comma-separated).
+        #[arg(long, value_delimiter = ',')]
+        decks: Vec<String>,
+        /// Apply its writes at once instead of as proposals.
+        #[arg(long)]
+        auto: bool,
+    },
+    /// List tokens.
+    List,
+    /// Revoke a token by id.
+    Revoke { id: String },
+    /// Turn Auto mode on or off for a token.
+    Auto { id: String, on: String },
 }
 
 #[derive(Subcommand)]
@@ -270,6 +299,80 @@ fn run(cli: Cli) -> Result<()> {
                 .with_context(|| format!("opening collection {}", collection.display()))?;
             let id = nexti_core::CardId(uuid::Uuid::parse_str(&card_id).context("not a card id")?);
             println!("{}", col.why_due(id, time::OffsetDateTime::now_utc())?);
+        }
+        Command::Token { action } => {
+            let mut col = Collection::open(&collection)
+                .with_context(|| format!("opening collection {}", collection.display()))?;
+            match action {
+                TokenAction::Create {
+                    name,
+                    scopes,
+                    decks,
+                    auto,
+                } => {
+                    let scopes = scopes
+                        .iter()
+                        .map(|s| {
+                            nexti_store::Scope::parse(s).with_context(|| {
+                                format!("unknown scope {s:?}; use read, add, edit or review")
+                            })
+                        })
+                        .collect::<Result<_>>()?;
+                    for d in &decks {
+                        col.deck_by_name(d)?;
+                    }
+                    let (info, secret) = col.create_token(&name, scopes, decks)?;
+                    if auto {
+                        col.set_auto_mode(&info.actor(), true)?;
+                    }
+                    println!("{secret}");
+                    eprintln!(
+                        "Token {} created. Keep the secret above safe: it is not shown again.",
+                        info.id
+                    );
+                }
+                TokenAction::List => {
+                    let tokens = col.tokens()?;
+                    if tokens.is_empty() {
+                        println!(
+                            "No tokens. Create one with `nexti token create NAME --scopes read,add`."
+                        );
+                    }
+                    for t in tokens {
+                        let scopes: Vec<_> = t
+                            .scopes
+                            .iter()
+                            .map(|s| format!("{s:?}").to_lowercase())
+                            .collect();
+                        let decks = if t.decks.is_empty() {
+                            "all decks".to_owned()
+                        } else {
+                            t.decks.join(", ")
+                        };
+                        let auto = if col.auto_mode(&t.actor())? {
+                            ", auto"
+                        } else {
+                            ""
+                        };
+                        println!(
+                            "{}  {:<20} {} · {decks}{auto}",
+                            t.id,
+                            t.name,
+                            scopes.join(",")
+                        );
+                    }
+                }
+                TokenAction::Revoke { id } => {
+                    anyhow::ensure!(col.revoke_token(&id)?, "no token {id}");
+                    println!("Revoked {id}.");
+                }
+                TokenAction::Auto { id, on } => {
+                    let on = matches!(on.as_str(), "on" | "true" | "yes");
+                    let actor = nexti_core::Actor::Token { token_id: id };
+                    col.set_auto_mode(&actor, on)?;
+                    println!("Auto mode {}.", if on { "on" } else { "off" });
+                }
+            }
         }
         Command::History { limit, json } => {
             let col = Collection::open(&collection)

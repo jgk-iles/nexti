@@ -92,11 +92,20 @@ pub struct NoteView {
 pub enum AgentError {
     #[error(transparent)]
     Op(#[from] OpError),
+    /// The caller (a token) is not allowed to do this.
+    #[error("not allowed for this token: {0}")]
+    Forbidden(String),
     #[error(transparent)]
     Store(#[from] StoreError),
 }
 
 pub type AgentResult<T> = std::result::Result<T, AgentError>;
+
+impl From<rusqlite::Error> for AgentError {
+    fn from(e: rusqlite::Error) -> Self {
+        Self::Store(StoreError::Sqlite(e))
+    }
+}
 
 impl From<serde_json::Error> for AgentError {
     fn from(e: serde_json::Error) -> Self {
@@ -176,6 +185,52 @@ impl Collection {
     }
 
     /// The deck with this name (ignoring case, as Anki does), if any.
+    /// Ops that change some fields (by name; others keep their value)
+    /// and/or replace the tags of a note.
+    pub fn update_note_ops(
+        &self,
+        id: NoteId,
+        fields: &BTreeMap<String, String>,
+        tags: Option<Vec<String>>,
+    ) -> AgentResult<Vec<Op>> {
+        let note = self.note(id)?;
+        let mut ops = Vec::new();
+        if !fields.is_empty() {
+            if let Some(k) = fields.keys().find(|k| !note.fields.contains_key(*k)) {
+                let names: Vec<_> = note.fields.keys().collect();
+                return Err(invalid(format!(
+                    "this note has no field {k:?}; its fields are {names:?}"
+                )));
+            }
+            let nt = self.note_type_by_name(&note.note_type)?;
+            let fields = nt
+                .fields
+                .iter()
+                .map(|f| {
+                    fields
+                        .get(&f.name)
+                        .or(note.fields.get(&f.name))
+                        .cloned()
+                        .unwrap_or_default()
+                })
+                .collect();
+            ops.push(Op::UpdateNoteFields { note: id, fields });
+        }
+        if let Some(tags) = tags {
+            ops.push(Op::SetTags { note: id, tags });
+        }
+        if ops.is_empty() {
+            return Err(invalid("nothing to change: give fields and/or tags"));
+        }
+        Ok(ops)
+    }
+
+    /// A deck by name (case-insensitive).
+    pub fn deck_by_name(&self, name: &str) -> AgentResult<Deck> {
+        self.find_deck(name)?
+            .ok_or_else(|| invalid(format!("no deck named {name:?}")))
+    }
+
     fn find_deck(&self, name: &str) -> Result<Option<Deck>> {
         let name = normalize_deck_name(name).unwrap_or_default().to_lowercase();
         Ok(self
