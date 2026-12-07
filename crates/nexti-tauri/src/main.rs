@@ -90,6 +90,7 @@ fn main() -> Result<()> {
             commands::tokens,
             commands::token_create,
             commands::token_revoke,
+            commands::set_auto_mode,
             commands::decide,
             commands::decide_items,
             commands::import,
