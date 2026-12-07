@@ -372,47 +372,62 @@ function backToDecks() {
   refresh();
 }
 
+// The study screen's parts are built once and then updated in place. An
+// iframe that is detached from the document unloads, so moving it (even
+// back into the same parent) reloads the card shell and flashes blank.
+let studyParts = null;
+
+function studyLayout(root) {
+  if (!studyParts) {
+    const holder = h('div', { class: 'card-frame' }, cardFrame());
+    const finished = h('div', { class: 'finished' });
+    studyParts = {
+      header: h('header'),
+      bar: h('div', { class: 'progress' }, h('div')),
+      stage: h('div', { class: 'stage' }, holder, finished),
+      holder,
+      finished,
+      footer: h('footer'),
+    };
+    const p = studyParts;
+    root.replaceChildren(p.header, p.bar, p.stage, p.footer);
+  }
+  return studyParts;
+}
+
 function renderStudy() {
   const root = document.getElementById('screen-study');
   const s = state.study;
   const c = s.card;
+  const parts = studyLayout(root);
   const crumbs = s.path.slice(0, -1).flatMap((p) => [p, h('span', { class: 'sep' }, ' / ')]);
-  const header = h('header', {},
+  parts.header.replaceChildren(
     h('button', { class: 'ghost', onclick: backToDecks }, chevronLeft(), 'Decks', kbd('Esc')),
     h('div', { class: 'crumb' }, ...crumbs, h('b', {}, s.path[s.path.length - 1])),
     h('div', { class: 'grow' }),
     c ? h('div', { class: 'counts' },
-      h('span', { class: 'new' }, c.new), h('span', { class: 'learning' }, c.learning), h('span', { class: 'due' }, c.review)) : null,
+      h('span', { class: 'new' }, c.new), h('span', { class: 'learning' }, c.learning), h('span', { class: 'due' }, c.review)) : '',
     h('button', { class: 'ghost', onclick: undo }, 'Undo', kbd('U')),
   );
   const left = c ? c.new + c.learning + c.review : 0;
   const pct = s.answered + left ? (100 * s.answered) / (s.answered + left) : 100;
-  const bar = h('div', { class: 'progress' }, h('div', { style: `width:${pct}%` }));
-  let stage;
-  let footer;
+  parts.bar.firstChild.style.width = `${pct}%`;
+  // Hide rather than remove the card, so the iframe stays loaded.
+  parts.holder.style.display = c ? '' : 'none';
+  parts.finished.style.display = c ? 'none' : '';
   if (!c) {
-    stage = h('div', { class: 'stage' }, h('div', { class: 'finished' },
+    parts.finished.replaceChildren(
       h('h2', {}, 'Done for now'),
       h('div', {}, s.answered ? `You reviewed ${s.answered} card${s.answered === 1 ? '' : 's'} in this deck.` : 'Nothing is due in this deck.'),
-      h('button', { class: 'btn', onclick: backToDecks }, 'Back to decks', kbd('Esc'))));
-    footer = h('footer');
+      h('button', { class: 'btn', onclick: backToDecks }, 'Back to decks', kbd('Esc')));
+    parts.footer.replaceChildren();
   } else {
-    // Keep the same iframe element across cards: swapping content is instant.
-    const holder = root.querySelector('.card-frame') || h('div', { class: 'card-frame' }, cardFrame());
-    stage = h('div', { class: 'stage' }, holder);
-    footer = h('footer', {}, s.shown
+    parts.footer.replaceChildren(s.shown
       ? h('div', { class: 'rates' }, c.buttons.map((b) => h('button', {
         class: 'rate r' + b.rating, onclick: () => rate(b.rating),
       }, h('span', { class: 'iv' }, b.interval), h('span', { class: 'lbl' }, b.label),
       kbd(b.rating === 3 ? '3 · Space' : String(b.rating)))))
       : h('button', { class: 'btn reveal', onclick: reveal }, 'Show answer', kbd('Space')));
-  }
-  const existing = root.querySelector('.stage');
-  if (existing && c && existing.querySelector('.card-frame')) {
-    // Only header and footer change; leave the iframe in place.
-    root.replaceChildren(header, bar, existing, footer);
-  } else {
-    root.replaceChildren(header, bar, stage, footer);
   }
 }
 

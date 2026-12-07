@@ -75,8 +75,10 @@ fn agent_adds_are_proposed_then_accepted() {
     assert_eq!(col.proposal_count().unwrap(), 0);
     assert_eq!(col.change_status(id).unwrap().as_deref(), Some("applied"));
     assert_eq!(col.store().cards().unwrap().len(), cards_before + 1);
-    let found = col.search_notes("deck:science \"zorblax", 10).unwrap();
-    assert!(found.is_empty(), "quote is matched literally");
+    assert!(
+        col.search_notes("deck:science \"zorblax", 10).is_err(),
+        "unterminated quote is a syntax error"
+    );
     let found = col
         .search_notes("deck:science zorblax tag:physics", 10)
         .unwrap();

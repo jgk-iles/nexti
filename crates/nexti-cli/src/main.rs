@@ -44,6 +44,18 @@ enum Command {
     },
     /// List decks with what is due today (new, learning, review).
     Decks,
+    /// Find notes with Anki search syntax, e.g. `nexti search "deck:French is:due"`.
+    Search {
+        query: String,
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+        /// Show cards instead of notes.
+        #[arg(long)]
+        cards: bool,
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+    },
     /// Run a local MCP server on stdin/stdout, for Claude and other agents.
     /// Their changes arrive as proposals you accept.
     Mcp {
@@ -151,6 +163,46 @@ fn run(cli: Cli) -> Result<()> {
             }
         }
         Command::AcpTestAgent => unreachable!(),
+        Command::Search {
+            query,
+            json,
+            cards,
+            limit,
+        } => {
+            let col = Collection::open(&collection)
+                .with_context(|| format!("opening collection {}", collection.display()))?;
+            if cards {
+                let found = col.search_cards(&query, time::OffsetDateTime::now_utc())?;
+                let total = found.len();
+                let found: Vec<_> = found.into_iter().take(limit).collect();
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&found)?);
+                } else {
+                    for c in &found {
+                        println!("{}  {:?}  due {:?}", c.id, c.state, c.due.map(|d| d.date()));
+                    }
+                    println!("{total} card(s)");
+                }
+            } else {
+                let found = col.search_notes(&query, limit)?;
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&found)?);
+                } else {
+                    for n in &found {
+                        let first = n
+                            .fields
+                            .values()
+                            .find(|v| !v.trim().is_empty())
+                            .cloned()
+                            .unwrap_or_default();
+                        let first = nexti_core::render::strip_html(&first);
+                        let first: String = first.chars().take(70).collect();
+                        println!("{}  [{}]  {first}", n.id, n.note_type);
+                    }
+                    println!("{} note(s)", found.len());
+                }
+            }
+        }
         Command::Mcp { agent, via } => {
             let via = match via.as_str() {
                 "acp" => nexti_core::AgentChannel::Acp,
