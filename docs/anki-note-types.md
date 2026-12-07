@@ -15,7 +15,7 @@ Anki's stock types are all ordinary templates, so any deck that uses them, or a 
 | Basic (optional reversed card) | ✅ | Second card only when "Add Reverse" is filled (`{{#Add Reverse}}`). |
 | Basic (type in the answer) | 🟡 | Renders the input box and the expected answer. Comparing what you typed is being redesigned in a separate piece of work. |
 | Cloze | ✅ | Nested clozes, hints, `{{c1,2::…}}` (one deletion on several cards), cards only from fields the template uses with `cloze:`. |
-| Image Occlusion (Anki 23.10+) | ✅ | Rectangles, ellipses, polygons and text labels; "hide all, guess one" and "hide one, guess one"; Toggle Masks button. Masks are drawn as SVG by the core, so they appear in the first frame. |
+| Image Occlusion (Anki 23.10+) | ✅ | Rectangles, ellipses, polygons and text labels; "hide all, guess one" and "hide one, guess one"; Toggle Masks button. Masks are drawn as SVG by the core, so they appear in the first frame. New notes: pick Image Occlusion on the Add screen and draw masks on the image (agents can use the `image_occlusion_field` MCP tool). |
 | Image Occlusion Enhanced (old add-on) | ✅ | Its masks are ordinary SVG images in fields, so they show as images. |
 | Custom note types | ✅ | Any fields, templates and CSS. Deck CSS is kept as written; Anki's default CSS is swapped for Nexti's theme. |
 
@@ -51,7 +51,6 @@ Anki's stock types are all ordinary templates, so any deck that uses them, or a 
 ## Known gaps and follow-ups
 
 - Typed-answer marking: owned by the typed-answer redesign.
-- Creating and editing image occlusion notes (drawing masks): part of the note editor work (M3.3).
 - Image occlusion masks stored in pixels rather than fractions of the image (possible in very early 23.10 builds) are not handled.
 - Editing deck options (including the audio ones) in Nexti.
 - `.apkg` export (M8.1) should write these notes back unchanged.
