@@ -82,6 +82,8 @@ Scopes are `read`, `add`, `edit` and `review`; `--decks` limits a token to some 
 
 ## Running a server for several people
 
+The short version is `docker compose up -d`; [docs/self-hosting.md](docs/self-hosting.md) covers Docker, HTTPS, systemd, settings and backups.
+
 `nexti-server --data /srv/nexti` keeps an account list and one collection per person under that folder. Add people with `nexti-server --data /srv/nexti user add joe` (the password comes from `NEXTI_PASSWORD` or stdin). Without `--data`, the server serves one collection and `NEXTI_PASSWORD` is its sign-in password.
 
 People and apps can sign in for a token with `POST /v1/auth/login`. Agents that support MCP sign-in (Claude, for example) only need the server's address: point them at `https://your-server/mcp` and they open a Nexti sign-in page, where you choose what the agent may do. Each sign-in creates an ordinary API token named after the agent, so you can see and revoke it under API tokens. Set `NEXTI_PUBLIC_URL` when the server sits behind a proxy.

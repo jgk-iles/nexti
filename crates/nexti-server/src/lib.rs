@@ -62,6 +62,16 @@ pub fn app(state: AppState) -> Router {
     if let Ok(public) = std::env::var("NEXTI_PUBLIC_HOST") {
         hosts.extend(public.split(',').map(|h| h.trim().to_owned()));
     }
+    // NEXTI_PUBLIC_URL=https://nexti.example.com implies that host.
+    if let Ok(url) = std::env::var("NEXTI_PUBLIC_URL")
+        && let Some(rest) = url.split("://").nth(1)
+    {
+        let host = rest.split('/').next().unwrap_or_default();
+        let host = host.rsplit_once(':').map_or(host, |(h, _)| h);
+        if !host.is_empty() {
+            hosts.push(host.to_owned());
+        }
+    }
     let accounts = state.accounts.clone();
     let resolve: nexti_mcp::Resolver =
         Arc::new(move |secret: &str| accounts.resolve(secret).map_err(|e| e.to_string()));

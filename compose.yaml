@@ -1,0 +1,29 @@
+# Nexti server with automatic HTTPS (Caddy). Put your domain in the two
+# places marked below, point its DNS at this machine, then:
+#
+#   docker compose up -d
+#   docker compose exec nexti nexti-server user add joe
+#
+# See docs/self-hosting.md.
+services:
+  nexti:
+    build: .
+    restart: unless-stopped
+    environment:
+      NEXTI_PUBLIC_URL: https://nexti.example.com   # your domain
+    volumes:
+      - nexti-data:/data
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    command: caddy reverse-proxy --from nexti.example.com --to nexti:7878   # your domain
+    volumes:
+      - caddy-data:/data
+
+volumes:
+  nexti-data:
+  caddy-data:
