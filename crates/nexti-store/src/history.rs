@@ -468,7 +468,39 @@ impl Collection {
         let Some(row) = load(&self.store.conn, id)? else {
             return Ok(None);
         };
-        let lines = self.describe_all(&row.ops);
+        let mut lines = self.describe_all(&row.ops);
+        // A note type edit is described against the note type as it was
+        // before; once applied, that is only in the undo data.
+        if row.status == ChangeStatus::Applied.as_str()
+            && let Some(steps) = row
+                .undo
+                .as_deref()
+                .and_then(|u| serde_json::from_str::<UndoSteps>(u).ok())
+        {
+            for (line, op) in lines.iter_mut().zip(&row.ops) {
+                if let Op::UpdateNoteType {
+                    note_type,
+                    field_map,
+                    template_map,
+                } = op
+                    && let Some(old) = steps.steps.iter().find_map(|s| match s {
+                        UndoStep::RestoreNoteType { note_type: old, .. }
+                            if old.id == note_type.id =>
+                        {
+                            Some(old)
+                        }
+                        _ => None,
+                    })
+                {
+                    *line = crate::note_types::describe_update(
+                        Some(old),
+                        note_type,
+                        field_map,
+                        template_map,
+                    );
+                }
+            }
+        }
         let summary = match lines.len() {
             0 => "Empty change".to_owned(),
             1 => lines[0].clone(),
