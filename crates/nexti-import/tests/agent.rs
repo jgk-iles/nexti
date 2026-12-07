@@ -207,3 +207,95 @@ fn edits_and_previews() {
     assert_eq!(cards.len(), 2);
     assert!(cards[0].question.contains("[...]"));
 }
+
+#[test]
+fn notes_into_a_new_deck_propose_the_deck_too() {
+    let (mut col, _m) = imported();
+    let now = OffsetDateTime::now_utc();
+    let decks_before = col.store().decks().unwrap().len();
+    let note = |front: &str| (fields(&[("Front", front), ("Back", "b")]), vec![]);
+    // A new subdeck under a new parent: both are proposed, in order.
+    let ops = col
+        .add_notes_ops(" Spanish :: Restaurant ", "Basic", vec![note("la cuenta")])
+        .unwrap();
+    assert!(matches!(&ops[0], Op::CreateDeck { deck } if deck.name == "Spanish"));
+    assert!(matches!(&ops[1], Op::CreateDeck { deck } if deck.name == "Spanish::Restaurant"));
+    let first = change(claude(), ops);
+    let first_id = first.id;
+    let out = col.submit(first, WriteMode::Apply, now).unwrap();
+    assert_eq!(out.status, "proposed");
+    assert_eq!(out.summary[1], "New deck: Spanish::Restaurant");
+    assert!(
+        out.summary[2].starts_with("Add to Spanish::Restaurant:"),
+        "{:?}",
+        out.summary
+    );
+    assert_eq!(col.store().decks().unwrap().len(), decks_before);
+    // The review screen names the deck that doesn't exist yet.
+    let pending = col.proposals().unwrap();
+    assert!(pending[0].summary[2].starts_with("Add to Spanish::Restaurant:"));
+
+    // A second batch before the first is accepted proposes the deck again;
+    // accepting both makes one deck, holding both notes.
+    let second = change(
+        claude(),
+        col.add_notes_ops("spanish::restaurant", "Basic", vec![note("la propina")])
+            .unwrap(),
+    );
+    let second_id = second.id;
+    col.submit(second, WriteMode::Apply, now).unwrap();
+    col.accept(first_id, now).unwrap();
+    col.accept(second_id, now).unwrap();
+    let decks = col.store().decks().unwrap();
+    assert_eq!(decks.len(), decks_before + 2);
+    assert_eq!(
+        decks
+            .iter()
+            .filter(|d| d.name.to_lowercase() == "spanish::restaurant")
+            .count(),
+        1
+    );
+    let found = col.search_notes("deck:Spanish::Restaurant", 10).unwrap();
+    assert_eq!(found.len(), 2);
+
+    // Existing decks are reused, ignoring case.
+    let ops = col
+        .add_notes_ops("japanese::vocab", "Basic", vec![note("x")])
+        .unwrap();
+    assert_eq!(ops.len(), 1);
+}
+
+#[test]
+fn create_deck_alone() {
+    let (mut col, _m) = imported();
+    let now = OffsetDateTime::now_utc();
+    let err = |r: Result<Vec<Op>, nexti_store::AgentError>| r.unwrap_err().to_string();
+    assert!(err(col.create_deck_ops("Japanese::Vocab")).contains("already exists"));
+    assert!(err(col.create_deck_ops("Japanese::::X")).contains("not a valid deck name"));
+    let ops = col.create_deck_ops("Japanese::Grammar").unwrap();
+    assert_eq!(ops.len(), 1);
+    let id = change(claude(), ops);
+    let cid = id.id;
+    col.submit(id, WriteMode::Apply, now).unwrap();
+    col.reject(cid).unwrap();
+    assert!(
+        !col.store()
+            .decks()
+            .unwrap()
+            .iter()
+            .any(|d| d.name == "Japanese::Grammar")
+    );
+    // The user applies directly.
+    let ops = col.create_deck_ops("Japanese::Grammar").unwrap();
+    col.submit(change(Actor::User, ops), WriteMode::Apply, now)
+        .unwrap();
+    assert!(
+        col.store()
+            .decks()
+            .unwrap()
+            .iter()
+            .any(|d| d.name == "Japanese::Grammar")
+    );
+    let list = col.deck_list(now).unwrap();
+    assert!(list.iter().any(|d| d.name == "Japanese::Grammar"));
+}

@@ -61,7 +61,7 @@ or in a JSON MCP config (Claude Desktop and others):
 { "mcpServers": { "nexti": { "command": "nexti", "args": ["mcp"] } } }
 ```
 
-Tools: `list_decks`, `list_note_types`, `search_notes`, `get_note`, `add_notes`, `update_note`, `preview_card`, `get_change`, `list_proposals`. Agents' writes don't touch the collection directly: they become proposals that you accept or reject in the desktop app (press **P**) or with `nexti proposals [accept|reject <id|all>]`. The app picks up new proposals while it's open.
+Tools: `list_decks`, `list_note_types`, `search_notes`, `get_note`, `add_notes`, `create_deck`, `update_note`, `preview_card`, `get_change`, `list_proposals`. Agents' writes don't touch the collection directly: they become proposals that you accept or reject in the desktop app (press **P**) or with `nexti proposals [accept|reject <id|all>]`. Adding notes to a deck that doesn't exist yet proposes the deck too. The app picks up new proposals while it's open.
 
 ## Pairing with your own agent (ACP)
 

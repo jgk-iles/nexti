@@ -115,25 +115,22 @@ impl PairState {
                     })
                     .collect(),
             }),
-            entries: self
-                .entries
-                .iter()
-                .map(|e| match e {
-                    Entry::User(t) => EntryView::User { text: t.clone() },
-                    Entry::Agent(t) => EntryView::Agent {
-                        html: markdown::to_html(t),
-                    },
-                    Entry::Thought(t) => EntryView::Thought { text: t.clone() },
-                    Entry::Tool { title, status, .. } => EntryView::Tool {
-                        title: title.clone(),
-                        status: status.clone(),
-                    },
-                    Entry::Plan(steps) => EntryView::Plan {
-                        steps: steps.clone(),
-                    },
-                    Entry::Notice(t) => EntryView::Notice { text: t.clone() },
-                })
-                .collect(),
+            entries: fold_tools(self.entries.iter().map(|e| match e {
+                Entry::User(t) => EntryView::User { text: t.clone() },
+                Entry::Agent(t) => EntryView::Agent {
+                    html: markdown::to_html(t),
+                },
+                Entry::Thought(t) => EntryView::Thought { text: t.clone() },
+                Entry::Tool { title, status, .. } => EntryView::Tool {
+                    title: title.clone(),
+                    status: status.clone(),
+                    repeats: 1,
+                },
+                Entry::Plan(steps) => EntryView::Plan {
+                    steps: steps.clone(),
+                },
+                Entry::Notice(t) => EntryView::Notice { text: t.clone() },
+            })),
         }
     }
 }
@@ -154,12 +151,102 @@ pub struct PermissionView {
 #[derive(Serialize, Clone)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum EntryView {
-    User { text: String },
-    Agent { html: String },
-    Thought { text: String },
-    Tool { title: String, status: String },
-    Plan { steps: Vec<String> },
-    Notice { text: String },
+    User {
+        text: String,
+    },
+    Agent {
+        html: String,
+    },
+    Thought {
+        text: String,
+    },
+    Tool {
+        title: String,
+        status: String,
+        /// Finished calls of the same tool folded into this line.
+        repeats: usize,
+    },
+    Plan {
+        steps: Vec<String>,
+    },
+    Notice {
+        text: String,
+    },
+}
+
+/// Fold finished calls of the same tool that sit next to each other into one
+/// line, so five searches in a row read as "search ×5".
+fn fold_tools(entries: impl Iterator<Item = EntryView>) -> Vec<EntryView> {
+    let mut out: Vec<EntryView> = Vec::new();
+    for e in entries {
+        if let (
+            Some(EntryView::Tool {
+                title: t0,
+                status: s0,
+                repeats,
+            }),
+            EntryView::Tool {
+                title: t1,
+                status: s1,
+                ..
+            },
+        ) = (out.last_mut(), &e)
+            && t0 == t1
+            && s0 == "completed"
+            && s1 == "completed"
+        {
+            *repeats += 1;
+            continue;
+        }
+        out.push(e);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tool(title: &str, status: &str) -> EntryView {
+        EntryView::Tool {
+            title: title.into(),
+            status: status.into(),
+            repeats: 1,
+        }
+    }
+
+    #[test]
+    fn folds_repeated_finished_tools() {
+        let out = fold_tools(
+            vec![
+                tool("search", "completed"),
+                tool("search", "completed"),
+                tool("search", "in_progress"),
+                tool("add", "completed"),
+                tool("add", "completed"),
+            ]
+            .into_iter(),
+        );
+        let got: Vec<_> = out
+            .iter()
+            .map(|e| match e {
+                EntryView::Tool {
+                    title,
+                    status,
+                    repeats,
+                } => format!("{title} {status} {repeats}"),
+                _ => String::new(),
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                "search completed 2",
+                "search in_progress 1",
+                "add completed 2"
+            ]
+        );
+    }
 }
 
 #[derive(Serialize, Clone)]

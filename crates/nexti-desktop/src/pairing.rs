@@ -11,7 +11,7 @@ use gpui::{
 use nexti_acp::{AgentSpec, Event, NextiTools, Pairing, PermissionRequest};
 
 use crate::theme::{RADIUS_LG, RADIUS_MD};
-use crate::{Nexti, Screen, actor_name, ui};
+use crate::{Nexti, Screen, actor_name, markdown, ui};
 
 pub enum Entry {
     User(String),
@@ -21,6 +21,8 @@ pub enum Entry {
         id: String,
         title: String,
         status: String,
+        /// Earlier finished calls of the same tool folded into this line.
+        repeats: usize,
     },
     Plan(Vec<String>),
     Notice(String),
@@ -42,6 +44,37 @@ pub struct PairState {
 impl PairState {
     pub fn active(&self) -> bool {
         self.session.is_some()
+    }
+
+    /// Fold finished calls of the same tool that sit next to each other
+    /// into one line, so five searches in a row read as "search ×5".
+    fn fold_repeated_tool(&mut self) {
+        let mut out: Vec<Entry> = Vec::with_capacity(self.entries.len());
+        for e in self.entries.drain(..) {
+            if let (
+                Some(Entry::Tool {
+                    title: t0,
+                    status: s0,
+                    repeats,
+                    ..
+                }),
+                Entry::Tool {
+                    title: t1,
+                    status: s1,
+                    repeats: r1,
+                    ..
+                },
+            ) = (out.last_mut(), &e)
+                && t0 == t1
+                && s0 == "completed"
+                && s1 == "completed"
+            {
+                *repeats += *r1;
+                continue;
+            }
+            out.push(e);
+        }
+        self.entries = out;
     }
 
     fn push_text(&mut self, text: &str, thought: bool) {
@@ -137,6 +170,7 @@ impl Nexti {
                             id: i,
                             title,
                             status,
+                            ..
                         } if *i == id => Some((title, status)),
                         _ => None,
                     });
@@ -145,8 +179,14 @@ impl Nexti {
                             *t = title;
                             *s = status;
                         }
-                        None => pair.entries.push(Entry::Tool { id, title, status }),
+                        None => pair.entries.push(Entry::Tool {
+                            id,
+                            title,
+                            status,
+                            repeats: 1,
+                        }),
                     }
+                    pair.fold_repeated_tool();
                 }
                 Event::Plan(steps) => pair.entries.push(Entry::Plan(steps)),
                 Event::Permission(req) => pair.permission = Some(req),
@@ -303,7 +343,7 @@ impl Nexti {
                 .children(choices)
                 .into_any_element()
         } else {
-            let entries = pair.entries.iter().map(|e| match e {
+            let entries = pair.entries.iter().enumerate().map(|(i, e)| match e {
                 Entry::User(text) => div()
                     .self_end()
                     .max_w(px(520.))
@@ -312,23 +352,39 @@ impl Nexti {
                     .rounded(px(RADIUS_LG))
                     .bg(t.accent_soft)
                     .child(text.clone()),
-                Entry::Agent(text) => div().max_w(px(600.)).child(text.clone()),
+                Entry::Agent(text) => {
+                    div()
+                        .max_w(px(600.))
+                        .child(markdown::render(&t, &format!("pair-md-{i}"), text))
+                }
                 Entry::Thought(text) => div()
                     .max_w(px(600.))
                     .text_sm()
                     .italic()
                     .text_color(t.subtle)
                     .child(text.clone()),
-                Entry::Tool { title, status, .. } => {
+                Entry::Tool {
+                    title,
+                    status,
+                    repeats,
+                    ..
+                } => {
                     let mark = match status.as_str() {
                         "completed" => "✓",
                         "failed" => "✗",
                         _ => "…",
                     };
+                    let times = if *repeats > 1 {
+                        format!(" ×{repeats}")
+                    } else {
+                        String::new()
+                    };
                     div()
+                        .min_w(px(0.))
+                        .truncate()
                         .text_sm()
                         .text_color(t.muted)
-                        .child(format!("{mark} {title}"))
+                        .child(format!("{mark} {title}{times}"))
                 }
                 Entry::Plan(steps) => div()
                     .flex()
@@ -414,7 +470,22 @@ impl Nexti {
                         .text_color(t.subtle)
                         .child(format!("From {}", actor_name(&p.change.actor))),
                 )
-                .children(p.summary.iter().map(|l| div().text_sm().child(l.clone())))
+                // One line per change so the buttons stay in view; the
+                // Proposals screen has the full text.
+                .children(
+                    p.summary
+                        .iter()
+                        .take(12)
+                        .map(|l| div().min_w(px(0.)).truncate().text_sm().child(l.clone())),
+                )
+                .when(p.summary.len() > 12, |el| {
+                    el.child(
+                        div()
+                            .text_xs()
+                            .text_color(t.subtle)
+                            .child(format!("and {} more", p.summary.len() - 12)),
+                    )
+                })
                 .child(
                     div()
                         .flex()
