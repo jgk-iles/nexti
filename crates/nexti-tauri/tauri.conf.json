@@ -3,10 +3,14 @@
   "productName": "Nexti (Tauri)",
   "identifier": "app.nexti.tauri",
   "build": {
-    "frontendDist": "ui"
+    "frontendDist": "ui/dist",
+    "beforeBuildCommand": {
+      "script": "npm ci && npm run build",
+      "cwd": "ui"
+    }
   },
   "app": {
-    "withGlobalTauri": true,
+    "withGlobalTauri": false,
     "windows": [],
     "security": {
       "csp": {

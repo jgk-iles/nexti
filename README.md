@@ -68,13 +68,14 @@ sudo pacman -S --needed webkit2gtk-4.1 gtk3 libsoup3 librsvg
 sudo apt install build-essential libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev librsvg2-dev
 ```
 
-macOS needs the Xcode command line tools; Windows needs the MSVC build tools and WebView2 (built into Windows 11). The GPUI app needs more (Vulkan, xcb, Wayland libraries): see [docs/linux.md](docs/linux.md).
+macOS needs the Xcode command line tools; Windows needs the MSVC build tools and WebView2 (built into Windows 11). The Tauri app's UI is React + TypeScript, so building it also needs [Node.js](https://nodejs.org) 20 or later (with npm) on every platform. The GPUI app needs more (Vulkan, xcb, Wayland libraries): see [docs/linux.md](docs/linux.md).
 
 ### 3. Run it
 
 ```sh
 cargo install --path crates/nexti-cli      # the `nexti` command, on your PATH
 nexti import ~/Downloads/some-deck.apkg    # optional: start from an Anki deck
+(cd crates/nexti-tauri/ui && npm ci && npm run build)   # the desktop app's UI
 cargo run --release -p nexti-tauri         # the desktop app
 ```
 
@@ -134,6 +135,7 @@ These must pass before a PR (CI runs them on Linux, and checks both desktop apps
 cargo fmt --all --check
 cargo clippy --all-targets -- -D warnings
 cargo test                                         # everything except the desktop apps
+(cd crates/nexti-tauri/ui && npm ci && npm run typecheck && npm test && npm run build)
 cargo clippy -p nexti-tauri --all-targets -- -D warnings && cargo test -p nexti-tauri
 cargo check -p nexti-desktop                       # needs the GPUI packages
 ```
@@ -147,7 +149,7 @@ Pushing a `v*` tag runs `.github/workflows/release.yml`: `nexti` and `nexti-serv
 ```sh
 cargo install tauri-cli --version "^2" --locked
 cd crates/nexti-tauri && cargo tauri build --config '{"bundle":{"active":true}}'
-# output in target/release/bundle/
+# builds the UI first (npm ci && npm run build in ui/); output in target/release/bundle/
 ```
 
 GPUI is taken from a pinned Zed commit, because the `gpui` crate on crates.io (0.2.2) is frozen and no longer builds; we'll switch once Zed publishes the standalone crate.

@@ -1,4 +1,4 @@
-/* Window chrome per desktop (src/chrome.rs, ui/chrome.js). <html> carries
+/* Window chrome per desktop (src/chrome.rs, ui/src/actions/chrome.ts, ui/src/components/Chrome.tsx). <html> carries
    data-chrome (gnome, kde, macos, windows, plain), data-material (solid,
    blur, vibrancy, mica) and data-title-bar when the page draws the title
    bar. Only the sidebar, title bar and window surfaces change here; the
