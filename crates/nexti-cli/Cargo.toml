@@ -18,6 +18,7 @@ serde_json.workspace = true
 time.workspace = true
 nexti-core.workspace = true
 nexti-mcp.workspace = true
+nexti-sync.workspace = true
 serde.workspace = true
 tokio.workspace = true
 uuid.workspace = true

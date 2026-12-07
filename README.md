@@ -86,6 +86,12 @@ Scopes are `read`, `add`, `edit` and `review`; `--decks` limits a token to some 
 
 People and apps can sign in for a token with `POST /v1/auth/login`. Agents that support MCP sign-in (Claude, for example) only need the server's address: point them at `https://your-server/mcp` and they open a Nexti sign-in page, where you choose what the agent may do. Each sign-in creates an ordinary API token named after the agent, so you can see and revoke it under API tokens. Set `NEXTI_PUBLIC_URL` when the server sits behind a proxy.
 
+## Sync
+
+`nexti sync connect https://your-server --user joe` signs in, connects the local collection and uploads it. After that, `nexti sync` syncs and `nexti sync status` shows where things stand. Another device that connects to the same account downloads everything, media included.
+
+Every change is recorded as it is written, so imports, study, undo and agent changes all sync. When two devices edit the same thing, the later edit wins. For notes this is decided field by field, so edits to different fields on two devices both survive. The other edit stays in history. Proposals sync too, so you can accept an agent's proposal on any device.
+
 ## History and undo
 
 Every change is logged with who made it: you, an agent, or a token. See it in the app (press **Y**) or with `nexti history`, and undo with the Undo button, `nexti undo <id>…` or `nexti undo --last N`. An undo is refused when a later change touched the same notes or cards, so you never lose later work by accident; undo that one too. Imports can't be undone yet. Agents can undo too, but like any other agent write it arrives as a proposal.

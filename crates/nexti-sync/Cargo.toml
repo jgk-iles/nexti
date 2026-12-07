@@ -1,0 +1,25 @@
+[package]
+name = "nexti-sync"
+description = "Nexti sync client: connect a collection to a Nexti server and keep it in step."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+nexti-store.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+ureq.workspace = true
+
+[dev-dependencies]
+nexti-server = { path = "../nexti-server" }
+nexti-import.workspace = true
+nexti-core.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+axum.workspace = true
+time.workspace = true

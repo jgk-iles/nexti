@@ -72,6 +72,18 @@ impl FromRequestParts<AppState> for Auth {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
+        let auth = Self::resolve(parts, state)?;
+        state
+            .limit
+            .hit(&auth.0.id)
+            .map_err(ApiError::rate_limited)?;
+        Ok(auth)
+    }
+}
+
+impl Auth {
+    /// The token and its collection, without counting the request.
+    pub(crate) fn resolve(parts: &Parts, state: &AppState) -> Result<Self, ApiError> {
         let secret = parts
             .headers
             .get(axum::http::header::AUTHORIZATION)
@@ -83,7 +95,6 @@ impl FromRequestParts<AppState> for Auth {
             .resolve(secret.trim())
             .map_err(ApiError::internal)?
             .ok_or_else(|| ApiError::unauthorized("unknown or revoked token"))?;
-        state.limit.hit(&token.id).map_err(ApiError::rate_limited)?;
         Ok(Auth(token, col))
     }
 }
