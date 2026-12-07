@@ -56,6 +56,12 @@ pub struct NoteIdArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+pub struct CardIdArgs {
+    /// A card id (from search with cards, or a review session).
+    pub card_id: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
 pub struct NewNote {
     /// Field values by field name (from list_note_types). HTML is allowed.
     /// Fields left out are empty.
@@ -220,6 +226,26 @@ impl NextiMcp {
     #[tool(description = "The full search syntax accepted by search_notes.")]
     async fn search_syntax(&self) -> String {
         nexti_core::search::SYNTAX_HELP.to_owned()
+    }
+
+    #[tool(
+        description = "Study statistics: true retention over the last 30 days, retention targets, cards by state, today's reviews and a 30-day due forecast."
+    )]
+    async fn stats(&self) -> Result<String, String> {
+        let col = self.open()?;
+        json(&col.stats(OffsetDateTime::now_utc()).map_err(err)?)
+    }
+
+    #[tool(
+        description = "Explain in plain language why a card is due when it is (FSRS stability, retention target, recall chance now)."
+    )]
+    async fn why_due(&self, Parameters(a): Parameters<CardIdArgs>) -> Result<String, String> {
+        let col = self.open()?;
+        col.why_due(
+            nexti_core::CardId(parse_id(&a.card_id)?),
+            OffsetDateTime::now_utc(),
+        )
+        .map_err(err)
     }
 
     #[tool(description = "Get one note by id.")]
