@@ -141,6 +141,10 @@ pub struct DeckConfigProto {
     pub leech_action: i32,
     #[prost(uint32, tag = "22")]
     pub leech_threshold: u32,
+    #[prost(bool, tag = "23")]
+    pub disable_autoplay: bool,
+    #[prost(bool, tag = "26")]
+    pub skip_question_when_replaying_answer: bool,
     #[prost(bool, tag = "27")]
     pub bury_new: bool,
     #[prost(bool, tag = "28")]

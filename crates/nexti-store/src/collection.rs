@@ -67,6 +67,10 @@ pub struct StudyCard {
     pub counts: DueCountsView,
     /// Interval each button would give, formatted ("10m", "4d").
     pub intervals: [(Rating, String); 4],
+    /// Play the card's audio when each side appears (deck option).
+    pub autoplay_audio: bool,
+    /// Replaying the answer also replays the question's audio (deck option).
+    pub replay_question_audio: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -159,6 +163,8 @@ impl Collection {
             rendered,
             counts: counts.into(),
             intervals,
+            autoplay_audio: card_config.autoplay_audio,
+            replay_question_audio: card_config.replay_question_audio,
         }))
     }
 
