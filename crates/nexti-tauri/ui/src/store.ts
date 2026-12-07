@@ -3,9 +3,10 @@
 // the actions in this folder only fetch state, keep it here and forward keys.
 import { useSyncExternalStore } from 'react';
 import type {
-  AgentChoice, BrowseNote, BrowseRow, CardView, Chrome, Choices, DeckSummary, EditorView, HistoryEntry,
+  AgentChoice, BrowseNote, BrowseRow, CardView, MarkedView, SessionSummary, Chrome, Choices, DeckSummary, EditorView, HistoryEntry,
   PairView, PreviewCard, Proposal, RegistryListing, RememberedView, AgentSpec, SyncStatus, TokenView,
 } from './types';
+import type { Run } from './feedback/run';
 
 export type Screen =
   | 'decks' | 'study' | 'add' | 'browse' | 'proposals' | 'history' | 'tokens' | 'sync' | 'agents' | 'pair';
@@ -37,6 +38,17 @@ export interface Study {
   marking: boolean;
   /** Set only when the card should be (re)sent to the frame. */
   message: CardMessage | null;
+  /** When the session began (Unix ms), for the end-of-session summary. */
+  since: number;
+  verdict: MarkedView['verdict'];
+  /** The run ladder, and its value before each answer (for undo). */
+  run: Run;
+  runHistory: Run[];
+  /** Ten in a row was just reached: the header celebrates briefly. */
+  peak: boolean;
+  /** Card transition: lifting away, settling in, or still. */
+  motion: 'out' | 'in' | null;
+  summary: SessionSummary | null;
 }
 
 export interface BrowseState {

@@ -90,6 +90,7 @@ fn main() -> Result<()> {
             commands::overview,
             commands::next_card,
             commands::answer,
+            commands::session_summary,
             commands::mark_typed,
             commands::undo,
             commands::history,

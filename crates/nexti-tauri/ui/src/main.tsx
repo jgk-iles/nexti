@@ -7,12 +7,14 @@ import './styles/app.css';
 import './styles/editor.css';
 import './styles/occlusion.css';
 import './styles/chrome.css';
+import './styles/feedback.css';
 import { App } from './App';
 import { poll, refresh } from './actions/app';
 import { startChrome, themeChanged } from './actions/chrome';
 import { pollEditor, sendPreview } from './actions/editor';
 import { handleKey } from './actions/keys';
 import { sendCard } from './actions/study';
+import { applyMotionClass } from './feedback/prefs';
 import { startAutoSync } from './actions/sync';
 import { getState, setState, subscribe } from './store';
 import { call, listen } from './tauri';
@@ -36,6 +38,7 @@ async function start(): Promise<void> {
   setState({ base: cfg.resource_base, collection: cfg.collection });
   if (cfg.theme) document.documentElement.dataset.theme = cfg.theme;
   loadFonts(cfg.resource_base);
+  applyMotionClass();
   createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);
 
   // Restyle the cards when the theme changes: the system's, or the

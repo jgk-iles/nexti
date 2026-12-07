@@ -280,6 +280,28 @@ async fn deck_limited_tokens_see_and_change_only_their_decks() {
         .call("GET", "/v1/review/next?deck=Science", Some(&t), None)
         .await;
     assert_eq!(s, StatusCode::FORBIDDEN);
+
+    // The session summary counts that answer, and only in its own decks.
+    let (s, sum) = srv
+        .call(
+            "GET",
+            "/v1/review/summary?deck=Japanese&since=2000-01-01T00:00:00Z",
+            Some(&t),
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{sum}");
+    assert_eq!(sum["reviews"], 1);
+    assert_eq!(sum["week"].as_array().unwrap().len(), 7);
+    let (s, _) = srv
+        .call(
+            "GET",
+            "/v1/review/summary?deck=Science&since=2000-01-01T00:00:00Z",
+            Some(&t),
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]

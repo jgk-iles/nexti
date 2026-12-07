@@ -267,6 +267,14 @@ pub struct ChangeArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+pub struct SessionSummaryArgs {
+    /// Deck name (its subdecks are included), from list_decks.
+    pub deck: String,
+    /// When the session began, RFC 3339 (for example 2026-12-07T21:30:00Z).
+    pub since: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
 pub struct ReviewNextArgs {
     /// Deck name (its subdecks are included), from list_decks.
     pub deck: String,
@@ -822,6 +830,27 @@ impl NextiMcp {
             })
             .collect();
         json(&out)
+    }
+
+    #[tool(
+        description = "What a review session achieved in a deck since a given time: answers and Agains, minutes, cards whose FSRS stability grew the most, cards now lasting over a month, cards due tomorrow, and which days this week had study. Read-only; use it to congratulate the user at the end of a session."
+    )]
+    async fn session_summary(
+        &self,
+        Parameters(a): Parameters<SessionSummaryArgs>,
+        ctx: RequestContext<RoleServer>,
+    ) -> Result<String, String> {
+        let (shared, who) = self.session(&ctx)?;
+        let guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+        let col = &*guard;
+        who.need(Scope::Read)?;
+        let deck = col.deck_by_name(&a.deck).map_err(err)?;
+        if !who.sees_deck(&deck.name) {
+            return Err("that deck is outside this token's decks".into());
+        }
+        let since = OffsetDateTime::parse(&a.since, &time::format_description::well_known::Rfc3339)
+            .map_err(|e| format!("since must be an RFC 3339 time: {e}"))?;
+        json(&col.session_summary(deck.id, since, now()).map_err(err)?)
     }
 
     #[tool(

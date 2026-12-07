@@ -1,0 +1,84 @@
+/* Study feedback: card motion, rating press, run ladder, session end and the
+   Feedback menu. Motion is 120ms per "Quiet focus"; reduced motion keeps
+   fades and drops movement. */
+
+/* Card lifts away and the next settles in. */
+.card-frame { transition: opacity 120ms ease-out, transform 120ms ease-out; }
+.card-frame.out { opacity: 0; transform: translateY(-8px); }
+.card-frame.in { opacity: 0; transform: translateY(8px); transition: none; }
+
+/* Rating buttons give a little under the finger. */
+.rate { transition: transform 80ms ease-out, border-color 120ms, background 120ms; }
+.rate:active { transform: scale(.965); }
+.rate { --glow: var(--good); } .rate.r1 { --glow: var(--again); }
+.rate.pick.nudge { animation: fb-nudge 650ms 180ms ease-out; }
+@keyframes fb-nudge {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--glow) 55%, transparent); }
+  100% { box-shadow: 0 0 0 10px transparent; }
+}
+
+/* Run ladder: ten dots by the counts. */
+.run { display: flex; align-items: center; gap: 3px; }
+.run i { width: 6px; height: 6px; border-radius: 50%; background: var(--line); transition: background 160ms; }
+.run i.on { background: var(--accent); }
+.run .peak-label { margin-left: 8px; font-size: 12px; font-weight: 600; color: var(--accent-text); opacity: 0; transition: opacity 200ms; }
+.run.peak .peak-label { opacity: 1; }
+.run.peak i { animation: fb-hop 700ms ease-out both; }
+@keyframes fb-hop { 30% { transform: translateY(-4px); } }
+
+/* Session end. The stage scrolls when the summary is taller than it. */
+.study .stage { overflow-y: auto; align-items: safe center; }
+.study .finished { margin: auto 0; }
+.session-end { width: min(620px, 100%); display: flex; flex-direction: column; align-items: center; gap: 16px; text-align: center; }
+.session-end h2 { margin: 0; color: var(--text); font-size: 24px; }
+.session-end p { margin: 0; color: var(--muted); }
+.session-end .ring { position: relative; width: 132px; height: 132px; }
+.session-end .ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.session-end .ring circle { fill: none; stroke-width: 6; }
+.session-end .ring .track { stroke: var(--line); }
+.session-end .ring .fill { stroke: var(--accent); stroke-linecap: round; stroke-dasharray: 365; stroke-dashoffset: 365; animation: fb-ring 900ms 80ms cubic-bezier(.3,.7,.2,1) forwards; }
+.session-end .ring.calm .fill { animation: none; stroke-dashoffset: 0; }
+@keyframes fb-ring { to { stroke-dashoffset: 0; } }
+.session-end .num { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 34px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+.session-end .num small { font-size: 12px; font-weight: 500; color: var(--muted); }
+.session-end .facts { width: 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; text-align: left; }
+.session-end .facts div { background: var(--surface); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; }
+.session-end .facts b { font-size: 20px; color: var(--text); font-variant-numeric: tabular-nums; }
+.session-end .facts span { font-size: 13px; color: var(--muted); }
+.session-end .grown { width: 100%; background: var(--surface); border-radius: 10px; padding: 12px 14px; text-align: left; font-size: 13px; }
+.session-end .grown h3 { margin: 0 0 8px; font-size: 13px; font-weight: 500; color: var(--muted); }
+.session-end .g { display: grid; grid-template-columns: minmax(0, 10em) minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 3px 0; color: var(--text); }
+.session-end .g .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.session-end .g .track { height: 6px; border-radius: 3px; background: var(--raised); position: relative; }
+.session-end .g .track i { position: absolute; inset: 0 auto 0 0; border-radius: 3px; background: var(--accent-soft); }
+.session-end .g .track i + i { background: var(--accent); }
+.session-end .g .v { white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
+.session-end .week { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center; font-size: 13px; color: var(--muted); }
+.session-end .days { display: flex; gap: 6px; }
+.session-end .wd { width: 26px; height: 26px; flex: none; box-sizing: border-box; border-radius: 50%; border: 1px solid var(--line); display: grid; place-items: center; font-size: 11px; }
+.session-end .wd.on { background: var(--accent-soft); border-color: transparent; color: var(--text); }
+.session-end .wd.now { background: var(--accent); border-color: transparent; color: var(--on-accent); animation: fb-pop 380ms 700ms cubic-bezier(.3,1.6,.5,1) both; }
+@keyframes fb-pop { from { transform: scale(.4); opacity: 0; } }
+
+/* Feedback menu in the study header. */
+.fb { position: relative; }
+.fb-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; width: 300px; padding: 14px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); box-shadow: 0 8px 24px rgba(0,0,0,.18); display: flex; flex-direction: column; gap: 10px; }
+.fb-label { font-size: 12px; color: var(--muted); }
+.fb-seg { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.fb-seg button { flex: 1; height: 32px; border: 0; background: none; color: var(--muted); font-size: 13px; }
+.fb-seg button[aria-pressed=true] { background: var(--raised); color: var(--text); font-weight: 600; }
+.fb-row { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; padding-top: 10px; border-top: 1px solid var(--line); }
+.fb-row input { margin-top: 3px; accent-color: var(--accent); }
+.fb-row span { display: flex; flex-direction: column; gap: 2px; font-size: 13px; color: var(--text); }
+.fb-row small { color: var(--muted); font-size: 12px; line-height: 1.4; }
+
+@media (prefers-reduced-motion: reduce) {
+  .card-frame.out, .card-frame.in { transform: none; }
+  .rate:active { transform: none; }
+  .run.peak i, .session-end .wd.now, .rate.pick.nudge { animation: none; }
+  .session-end .ring .fill { animation: none; stroke-dashoffset: 0; }
+}
+/* The same when chosen in the Feedback menu. */
+.reduce-motion .card-frame.out, .reduce-motion .card-frame.in, .reduce-motion .rate:active { transform: none; }
+.reduce-motion .run.peak i, .reduce-motion .session-end .wd.now, .reduce-motion .rate.pick.nudge { animation: none; }
+.study footer:empty { min-height: 0; padding: 0; }
