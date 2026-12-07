@@ -6,7 +6,9 @@
 <title>Nexti</title>
 <link rel="stylesheet" href="app.css">
 <link rel="stylesheet" href="editor.css">
+<link rel="stylesheet" href="occlusion.css">
 <script src="app.js" defer></script>
+<script src="occlusion.js" defer></script>
 <script src="editor.js" defer></script>
 </head>
 <body>
@@ -20,6 +22,8 @@
     <button class="nav" data-screen="proposals">
       <span class="nav-label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.5 5.5L20 9l-4 4 1 6-5-3-5 3 1-6-4-4 5.5-.5z"></path></svg>Proposals</span>
       <span class="pill" id="proposal-count" hidden></span></button>
+    <button class="nav" data-screen="history">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path><path d="M3 3v5h5"></path><path d="M12 7v5l3 2"></path></svg>History</button>
     <button class="nav" data-screen="pair">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10h8M8 14h5"></path><path d="M21 12a9 9 0 1 1-4-7.5L21 3v6h-6"></path></svg>Pair with agent</button>
     <div class="grow"></div>
@@ -34,6 +38,7 @@
     <section id="screen-study" class="screen study"></section>
     <section id="screen-add" class="screen add"></section>
     <section id="screen-proposals" class="screen"></section>
+    <section id="screen-history" class="screen"></section>
     <section id="screen-pair" class="screen pair"></section>
     <footer id="hints"></footer>
   </main>

@@ -16,3 +16,5 @@ serde_json.workspace = true
 time.workspace = true
 uuid.workspace = true
 serde.workspace = true
+sha1.workspace = true
+hex.workspace = true

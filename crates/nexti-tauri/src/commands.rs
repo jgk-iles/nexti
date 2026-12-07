@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use nexti_core::{Actor, CardId, ChangeId, DeckId, Rating};
 use nexti_import::{ImportOptions, import_package};
-use nexti_store::{Collection, DeckSummary, ProposalItem};
+use nexti_store::{Collection, DeckSummary, HistoryEntry, ProposalItem};
 use serde::Serialize;
 use tauri::State;
 use tauri_plugin_dialog::DialogExt;
@@ -241,6 +241,26 @@ pub fn answer(state: State<AppState>, card: CardId, rating: u8) -> CmdResult<()>
 pub fn undo(state: State<AppState>) -> CmdResult<bool> {
     let mut inner = state.inner.lock().unwrap();
     Ok(inner.col.undo_last_answer().map_err(err)?.is_some())
+}
+
+/// The change log, newest first.
+#[tauri::command]
+pub fn history(state: State<AppState>, limit: Option<usize>) -> CmdResult<Vec<HistoryEntry>> {
+    let inner = state.inner.lock().unwrap();
+    inner.col.history(limit.unwrap_or(200)).map_err(err)
+}
+
+/// Undo changes from the log (the user's undo applies at once). Returns
+/// one line per change undone.
+#[tauri::command]
+pub fn undo_changes(state: State<AppState>, ids: Vec<ChangeId>) -> CmdResult<Vec<String>> {
+    let mut inner = state.inner.lock().unwrap();
+    let set = inner.col.undo_change_set(&ids, Actor::User).map_err(err)?;
+    let out = inner
+        .col
+        .submit(set, nexti_core::ops::WriteMode::Apply, now())
+        .map_err(err)?;
+    Ok(out.summary)
 }
 
 /// Accept or reject one proposal, or all of them when `id` is null.

@@ -23,6 +23,8 @@ const state = {
   study: null, // { deck, path, card, shown, answered, total, ready }
   pair: null,
   agents: [],
+  history: [],
+  historyPos: 0,
 };
 
 // ---------- small DOM helpers ----------
@@ -120,6 +122,7 @@ async function poll() {
     if (v !== state.dataVersion) {
       const before = state.proposals.length;
       await refresh();
+      if (state.screen === 'history') await loadHistory();
       const after = state.proposals.length;
       if (after > before) {
         const who = state.proposals[after - 1].who;
@@ -189,7 +192,7 @@ function studyTarget() {
 // ---------- rendering ----------
 function render() {
   document.body.classList.toggle('studying', state.screen === 'study');
-  for (const s of ['decks', 'study', 'add', 'proposals', 'pair']) {
+  for (const s of ['decks', 'study', 'add', 'proposals', 'history', 'pair']) {
     document.getElementById('screen-' + s).classList.toggle('on', state.screen === s);
   }
   for (const b of document.querySelectorAll('.nav[data-screen]')) {
@@ -203,14 +206,16 @@ function render() {
   if (state.screen === 'proposals') renderProposals();
   if (state.screen === 'pair') renderPair();
   if (state.screen === 'add') renderAdd();
+  if (state.screen === 'history') renderHistory();
   renderHints();
 }
 
 function renderHints() {
   const hints = {
-    decks: [['J K', 'move'], ['← →', 'fold'], ['Enter', 'study'], ['A', 'add'], ['P', 'proposals'], ['C', 'pair'], ['I', 'import']],
+    decks: [['J K', 'move'], ['← →', 'fold'], ['Enter', 'study'], ['A', 'add'], ['P', 'proposals'], ['C', 'pair'], ['Y', 'history'], ['I', 'import']],
     add: [['Ctrl Enter', 'add'], ['Tab', 'accept suggestion'], ['Esc', 'dismiss / back']],
     proposals: [['J K', 'move'], ['Enter', 'accept'], ['X', 'reject'], ['Space', 'flip'], ['A', 'accept all'], ['Esc', 'back']],
+    history: [['J K', 'move'], ['Z', 'undo'], ['Esc', 'back']],
     pair: [['Enter', 'send'], ['Shift Enter', 'new line'], ['Esc', 'stop / back']],
     study: [],
   }[state.screen];
@@ -771,6 +776,48 @@ async function importPackage() {
   }
 }
 
+// ---------- history ----------
+async function loadHistory() {
+  state.history = await call('history', { limit: 200 });
+  state.historyPos = Math.min(state.historyPos, Math.max(0, state.history.length - 1));
+  if (state.screen === 'history') renderHistory();
+}
+
+function when(iso) {
+  const d = new Date(iso);
+  const today = new Date();
+  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return d.toDateString() === today.toDateString() ? time : `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })} ${time}`;
+}
+
+async function undoChange(id) {
+  try {
+    const lines = await call('undo_changes', { ids: [id] });
+    notify(lines.join('; '));
+  } catch (_) { return; }
+  await refresh();
+  await loadHistory();
+}
+
+function renderHistory() {
+  const root = document.getElementById('screen-history');
+  const toolbar = h('div', { class: 'toolbar' }, h('div', { class: 'title' }, 'History'));
+  if (!state.history.length) {
+    root.replaceChildren(toolbar, h('div', { class: 'empty' }, h('h2', {}, 'No changes yet'),
+      h('div', {}, 'Everything you, your agents and your tokens change shows up here, and most of it can be undone.')));
+    return;
+  }
+  const rows = state.history.map((e, i) => h('div', { class: `hrow ${e.status}${i === state.historyPos ? ' sel' : ''}`, onclick: () => { state.historyPos = i; renderHistory(); } },
+    h('div', { class: 'when' }, when(e.at)),
+    h('div', { class: 'who' }, e.actor),
+    h('div', { class: 'what', title: e.summary }, e.summary),
+    h('div', { class: 'status' }, e.status),
+    e.undoable ? h('button', { class: 'btn', onclick: (ev) => { ev.stopPropagation(); undoChange(e.id); } }, 'Undo') : h('div'),
+  ));
+  root.replaceChildren(toolbar, h('div', { class: 'history' }, ...rows));
+  root.querySelector('.hrow.sel')?.scrollIntoView({ block: 'nearest' });
+}
+
 // ---------- keys ----------
 async function openAdd() {
   state.screen = 'add';
@@ -781,6 +828,7 @@ async function openAdd() {
 
 function go(screen) {
   state.screen = screen;
+  if (screen === 'history') loadHistory();
   if (screen !== 'study') state.notice = state.notice || null;
   render();
 }
@@ -816,6 +864,14 @@ function handleKey(e) {
   if (key === 'a' && state.screen !== 'proposals') { e.preventDefault(); openAdd(); return; }
   if (key === 'c') { go('pair'); return; }
   if (key === 'i') { importPackage(); return; }
+  if (key === 'y' && state.screen !== 'history') { go('history'); return; }
+  if (state.screen === 'history') {
+    const sel = state.history[state.historyPos];
+    if (key === 'j' || key === 'ArrowDown') { e.preventDefault(); state.historyPos = Math.min(state.history.length - 1, state.historyPos + 1); renderHistory(); }
+    else if (key === 'k' || key === 'ArrowUp') { e.preventDefault(); state.historyPos = Math.max(0, state.historyPos - 1); renderHistory(); }
+    else if (key === 'z' && sel?.undoable) undoChange(sel.id);
+    return;
+  }
   if (state.screen === 'proposals') {
     const all = reviewItems();
     const sel = all[reviewPos()];
