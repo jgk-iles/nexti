@@ -1,9 +1,10 @@
-# nexti-tauri (spike)
+# nexti-tauri
 
-Nexti's desktop app on [Tauri v2](https://v2.tauri.app), built to compare with
-the GPUI app in `crates/nexti-desktop`. Both apps open the same collection
-file and can run at the same time; changes made in one show up in the other
-within a couple of seconds.
+Nexti's desktop app on [Tauri v2](https://v2.tauri.app). It started as a spike
+to compare with the GPUI app in `crates/nexti-desktop`; for now both are kept,
+and new desktop features are built here while the GPUI app is frozen. Both
+apps open the same collection file and can run at the same time; changes
+made in one show up in the other within a couple of seconds.
 
 - **Rust side** (`src/`): Tauri commands that call `nexti_store::Collection`
   and `nexti-acp`, the same operations the CLI, REST, MCP and GPUI app use.
@@ -24,30 +25,54 @@ within a couple of seconds.
 
 ## Run it
 
-```sh
-cargo build -p nexti-cli          # the agent's tools (`nexti mcp`)
-cargo run -p nexti-tauri          # opens your usual collection
-cargo run -p nexti-tauri -- /path/to/collection.nexti
-NEXTI_THEME=light cargo run -p nexti-tauri
-```
-
-The GPUI app is still `cargo run -p nexti-desktop`.
-
-Linux needs WebKitGTK 4.1 and GTK 3 development packages:
+Install the system packages first. Linux needs WebKitGTK 4.1 and GTK 3:
 
 - Arch / CachyOS: `sudo pacman -S --needed webkit2gtk-4.1 gtk3 libsoup3 librsvg`
 - Debian / Ubuntu: `sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev librsvg2-dev`
 
+macOS needs the Xcode command line tools; Windows needs WebView2 (built into
+Windows 11). Then, from the repository root:
+
+```sh
+cargo install --path crates/nexti-cli      # `nexti`, which a paired agent runs as its tools
+cargo run --release -p nexti-tauri         # opens your usual collection
+cargo run --release -p nexti-tauri -- /path/to/collection.nexti
+NEXTI_THEME=light cargo run -p nexti-tauri
+```
+
+The collection is the first argument, else `$NEXTI_COLLECTION`, else
+`~/.local/share/nexti/collection.nexti` (the same file the CLI uses).
+`NEXTI_ACP_AGENT="nexti acp-test-agent"` pairs with a scripted agent, for
+trying the panel without an account.
+
 It runs natively on Wayland (no XWayland needed). The app turns off WebKit's
 DMA-BUF renderer by default because it fails on NVIDIA; set
 `WEBKIT_DISABLE_DMABUF_RENDERER=0` to try it. If an NVIDIA Wayland session
-still shows a blank window or "Error 71", try `__NV_DISABLE_EXPLICIT_SYNC=1`.
+still shows a blank window or "Error 71", run it with
+`__NV_DISABLE_EXPLICIT_SYNC=1 cargo run --release -p nexti-tauri`.
+
+## Test and package
+
+```sh
+cargo clippy -p nexti-tauri --all-targets -- -D warnings
+cargo test -p nexti-tauri
+
+cargo install tauri-cli --version "^2" --locked
+cargo tauri build --config '{"bundle":{"active":true}}'   # from this folder; installers in target/release/bundle/
+```
+
+Bundling is off in `tauri.conf.json` so everyday builds stay fast; the
+release workflow turns it on the same way. The installers don't include the
+`nexti` command yet, so install it separately for agent pairing.
+
+The GPUI app is still `cargo run -p nexti-desktop`.
 
 ## Keys
 
-Same as the GPUI app: `J`/`K` move, `←`/`→` fold, `Enter` study, `Space`
-show answer or Good, `1`–`4` rate, `U` undo, `P` proposals, `C` pair,
-`I` import, `Esc` back.
+`J`/`K` move, `←`/`→` fold, `Enter` study, `Space` show answer or Good,
+`1`–`4` rate, `U` undo, `A` add, `B` browse, `P` proposals, `Y` history,
+`C` pair, `I` import, `E` export, `S` sync, `Esc` back. The bar at the
+bottom of each screen shows its keys.
 
 On Proposals, every change in a proposal (each card, edit or new deck) is
 listed; the selected one is shown in full on the right, with its card
