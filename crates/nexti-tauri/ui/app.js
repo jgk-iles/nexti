@@ -513,7 +513,8 @@ function entryView(e) {
     case 'thought': return h('div', { class: 'msg thought' }, e.text);
     case 'tool': {
       const mark = e.status === 'completed' ? '✓' : e.status === 'failed' ? '✗' : '…';
-      return h('div', { class: 'msg tool ' + e.status }, h('span', { class: 'mark' }, mark), e.title);
+      const times = e.repeats > 1 ? ` ×${e.repeats}` : '';
+      return h('div', { class: 'msg tool ' + e.status }, h('span', { class: 'mark' }, mark), e.title + times);
     }
     case 'plan': return h('div', { class: 'msg plan' }, 'Plan', h('ol', {}, e.steps.map((s) => h('li', {}, s))));
     default: return h('div', { class: 'msg notice' }, e.text);
