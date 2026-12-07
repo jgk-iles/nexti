@@ -194,7 +194,7 @@ function studyTarget() {
 // ---------- rendering ----------
 function render() {
   document.body.classList.toggle('studying', state.screen === 'study');
-  for (const s of ['decks', 'study', 'browse', 'proposals', 'history', 'tokens', 'sync', 'pair']) {
+  for (const s of ['decks', 'study', 'browse', 'proposals', 'history', 'tokens', 'sync', 'agents', 'pair']) {
     document.getElementById('screen-' + s).classList.toggle('on', state.screen === s);
   }
   for (const b of document.querySelectorAll('.nav[data-screen]')) {
@@ -211,6 +211,7 @@ function render() {
   if (state.screen === 'tokens') renderTokens();
   if (state.screen === 'sync') renderSync();
   if (state.screen === 'browse') renderBrowse();
+  if (state.screen === 'agents') renderAgents();
   renderHints();
 }
 
@@ -221,6 +222,7 @@ function renderHints() {
     history: [['J K', 'move'], ['Z', 'undo'], ['Esc', 'back']],
     tokens: [['Esc', 'back']],
     sync: [['Esc', 'back']],
+    agents: [['Esc', 'back']],
     browse: [['J K', 'move'], ['Shift', 'extend'], ['/', 'search'], ['S', 'suspend'], ['M', 'move'], ['T', 'tag'], ['Esc', 'back']],
     pair: [['Enter', 'send'], ['Shift Enter', 'new line'], ['Esc', 'stop / back']],
     study: [],
@@ -715,7 +717,8 @@ function renderPair() {
         'It can read your decks and propose cards; nothing changes until you accept.'),
       state.agents.map((a, i) => h('div', { class: 'choice' },
         h('button', { class: i === 0 ? 'btn primary' : 'btn', onclick: () => call('pair_start', { index: i }) }, `Pair with ${a.name}`),
-        h('span', { class: 'detail' }, a.detail)))));
+        h('span', { class: 'detail' }, a.detail))),
+      h('div', { class: 'choice' }, h('button', { class: 'btn', onclick: () => go('agents') }, 'Find more agents…'))));
     return;
   }
   // Keep the composer (and what is typed in it) across updates.
@@ -897,6 +900,7 @@ function go(screen) {
   if (screen === 'tokens') { state.newSecret = null; loadTokens(); }
   if (screen === 'sync') loadSync();
   if (screen === 'browse') loadBrowse();
+  if (screen === 'agents') loadAgents();
   state.screen = screen;
   if (screen === 'history') loadHistory();
   if (screen !== 'study') state.notice = state.notice || null;

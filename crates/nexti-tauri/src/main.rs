@@ -9,6 +9,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod agents;
 mod browse;
 mod commands;
 mod markdown;
@@ -107,6 +108,13 @@ fn main() -> Result<()> {
             occlusion::occlusion_field,
             occlusion::occlusion_note_type,
             occlusion::media_add,
+            agents::agents_registry,
+            agents::agents_saved,
+            agents::agent_add,
+            agents::agent_add_custom,
+            agents::agent_remove,
+            agents::agent_permissions,
+            agents::agent_forget_permissions,
             browse::browse,
             browse::browse_note,
             browse::browse_suspend,
