@@ -131,6 +131,17 @@ enum Command {
         #[arg(long)]
         http: Option<std::net::SocketAddr>,
     },
+    /// Show or change how typed answers are marked.
+    Typing {
+        /// forgiving (default: ignores case and punctuation, accepts small
+        /// typos and alternatives) or exact (Anki's comparison).
+        #[arg(long)]
+        mode: Option<String>,
+        /// lenient (accent slips accepted with a note), strict (accent
+        /// slips are wrong) or ignore.
+        #[arg(long)]
+        accents: Option<String>,
+    },
     /// A scripted ACP agent for testing the pairing panel.
     #[command(hide = true)]
     AcpTestAgent,
@@ -304,6 +315,33 @@ fn run(cli: Cli) -> Result<()> {
                     println!("\nCollection: {}", collection.display());
                 }
             }
+        }
+        Command::Typing { mode, accents } => {
+            use nexti_core::typing::{AccentRule, TypingMode};
+            let mut col = Collection::open(&collection)
+                .with_context(|| format!("opening collection {}", collection.display()))?;
+            let mut opts = col.typing_options()?;
+            if let Some(m) = mode {
+                opts.mode = match m.as_str() {
+                    "forgiving" => TypingMode::Forgiving,
+                    "exact" => TypingMode::Exact,
+                    _ => anyhow::bail!("--mode must be forgiving or exact"),
+                };
+            }
+            if let Some(a) = accents {
+                opts.accents = match a.as_str() {
+                    "lenient" => AccentRule::Lenient,
+                    "strict" => AccentRule::Strict,
+                    "ignore" => AccentRule::Ignore,
+                    _ => anyhow::bail!("--accents must be lenient, strict or ignore"),
+                };
+            }
+            col.set_typing_options(opts)?;
+            println!(
+                "Typed answers: mode {}, accents {}",
+                serde_json::to_string(&opts.mode)?.trim_matches('"'),
+                serde_json::to_string(&opts.accents)?.trim_matches('"')
+            );
         }
         Command::Decks => {
             let mut col = Collection::open(&collection)

@@ -98,7 +98,8 @@ function cardVars() {
   const v = (n) => cs.getPropertyValue('--' + n).trim();
   return `:root{--nx-base:${v('base')};--nx-surface:${v('surface')};--nx-raised:${v('raised')};` +
     `--nx-line:${v('line')};--nx-text:${v('text')};--nx-muted:${v('muted')};` +
-    `--nx-accent:${v('accent')};--nx-accent-soft:${v('accent-soft')}}`;
+    `--nx-accent:${v('accent')};--nx-accent-soft:${v('accent-soft')};` +
+    `--nx-good:${v('good')};--nx-hard:${v('hard')};--nx-again:${v('again')}}`;
 }
 
 // ---------- data ----------
@@ -325,7 +326,7 @@ function sendCard() {
   frame.contentWindow.postMessage({
     type: 'show',
     css: s.card.css,
-    html: s.shown ? s.card.answer : s.card.question,
+    html: s.shown ? (s.marked || s.card.answer) : s.card.question,
     ord: s.card.ord,
     nexti: s.card.nexti_style,
     dark: isDark(),
@@ -371,13 +372,29 @@ async function loadNext() {
   const s = state.study;
   s.card = await call('next_card', { deck: s.deck });
   s.shown = false;
+  s.typed = '';
+  s.marked = null;
+  s.suggested = null;
   renderStudy();
   sendCard();
 }
 
-function reveal() {
+async function reveal() {
   const s = state.study;
-  if (!s?.card || s.shown) return;
+  if (!s?.card || s.shown || s.marking) return;
+  if (s.card.typed && s.typed.trim()) {
+    // Mark the typed answer first, so the back appears once, already marked.
+    s.marking = true;
+    try {
+      const card = s.card;
+      const r = await call('mark_typed', { card: card.id, typed: s.typed });
+      if (s.card !== card) return;
+      s.marked = r.answer;
+      s.suggested = r.suggested_rating;
+    } finally {
+      s.marking = false;
+    }
+  }
   s.shown = true;
   renderStudy();
   sendCard();
@@ -463,11 +480,13 @@ function renderStudy() {
       h('button', { class: 'btn', onclick: backToDecks }, 'Back to decks', kbd('Esc')));
     parts.footer.replaceChildren();
   } else {
+    // The preselected button: the typed answer's suggestion, else Good.
+    const pick = s.suggested || 3;
     parts.footer.replaceChildren(s.shown
       ? h('div', { class: 'rates' }, c.buttons.map((b) => h('button', {
-        class: 'rate r' + b.rating, onclick: () => rate(b.rating),
+        class: 'rate r' + b.rating + (b.rating === pick ? ' pick' : ''), onclick: () => rate(b.rating),
       }, h('span', { class: 'iv' }, b.interval), h('span', { class: 'lbl' }, b.label),
-      kbd(b.rating === 3 ? '3 · Space' : String(b.rating)))))
+      kbd(b.rating === pick ? `${b.rating} · Space` : String(b.rating)))))
       : h('button', { class: 'btn reveal', onclick: reveal }, 'Show answer', kbd('Space')));
   }
 }
@@ -482,6 +501,8 @@ window.addEventListener('message', (e) => {
   if (e.data.type === 'ready') {
     if (state.study) state.study.ready = true;
     sendCard();
+  } else if (e.data.type === 'typed') {
+    if (state.study && !state.study.shown) state.study.typed = String(e.data.value || '');
   } else if (e.data.type === 'key') {
     handleKey({ key: e.data.key, ctrlKey: e.data.ctrl, metaKey: false, shiftKey: false, preventDefault() {} });
   }
@@ -923,7 +944,7 @@ function handleKey(e) {
   if (state.screen === 'study') {
     const s = state.study;
     if (key === 'Escape') backToDecks();
-    else if (key === ' ' || key === 'Enter') { e.preventDefault(); s?.shown ? rate(3) : reveal(); }
+    else if (key === ' ' || key === 'Enter') { e.preventDefault(); s?.shown ? rate(s.suggested || 3) : reveal(); }
     else if (['1', '2', '3', '4'].includes(key)) rate(Number(key));
     else if (key === 'u') undo();
     else if (key === 'r' || key === 'R') { e.preventDefault(); replay(); }
