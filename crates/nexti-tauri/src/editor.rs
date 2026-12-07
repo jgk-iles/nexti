@@ -242,6 +242,18 @@ pub struct PreviewCard {
     ord: u32,
 }
 
+impl PreviewCard {
+    pub fn new(c: nexti_core::render::RenderedCard, ord: u32) -> Self {
+        Self {
+            nexti_style: is_stock_css(&c.css),
+            question: c.question,
+            answer: c.answer,
+            css: c.css,
+            ord,
+        }
+    }
+}
+
 /// The cards the draft would make, with pending suggestions shown as if
 /// accepted when `suggested` is true. Empty when it makes none yet.
 #[tauri::command]

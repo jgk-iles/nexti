@@ -8,6 +8,7 @@ const HINTS: Record<Screen, [string, string][]> = {
   add: [['Ctrl Enter', 'add'], ['Tab', 'accept suggestion'], ['Esc', 'dismiss / back']],
   proposals: [['J K', 'move'], ['Enter', 'accept'], ['X', 'reject'], ['Space', 'flip'], ['A', 'accept all'], ['Esc', 'back']],
   history: [['J K', 'move'], ['Z', 'undo'], ['Esc', 'back']],
+  notetypes: [['Esc', 'back']],
   tokens: [['Esc', 'back']],
   sync: [['Esc', 'back']],
   agents: [['Esc', 'back']],
