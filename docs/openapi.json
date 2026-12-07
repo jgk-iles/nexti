@@ -926,6 +926,199 @@
         ]
       }
     },
+    "/v1/sync/media/{name}": {
+      "get": {
+        "tags": [
+          "sync"
+        ],
+        "operationId": "get_media",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Media file name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file",
+            "content": {
+              "application/octet-stream": {}
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "sync"
+        ],
+        "operationId": "put_media",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Media file name, as in a synced media row",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Stored"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/sync/pull": {
+      "get": {
+        "tags": [
+          "sync"
+        ],
+        "operationId": "pull",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "path",
+            "description": "The `cursor` from the last pull (0 the first time).",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "path",
+            "description": "Rows per page (at most 5000).",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PullResult"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/sync/push": {
+      "post": {
+        "tags": [
+          "sync"
+        ],
+        "operationId": "push",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PushBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushResult"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/v1/token": {
       "get": {
         "tags": [
@@ -1553,6 +1746,75 @@
           }
         }
       },
+      "PullResult": {
+        "type": "object",
+        "required": [
+          "rows",
+          "cursor",
+          "more"
+        ],
+        "properties": {
+          "cursor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Pass this as `cursor` next time."
+          },
+          "more": {
+            "type": "boolean",
+            "description": "More rows are waiting: pull again."
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "Rows changed after `cursor`, oldest first; `row` is null for a deletion."
+          }
+        }
+      },
+      "PushBody": {
+        "type": "object",
+        "description": "Rows the client changed since its last push.",
+        "required": [
+          "rows"
+        ],
+        "properties": {
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "`{table, id, at_ms, row, base?}`; `row` is null for a deletion."
+          }
+        }
+      },
+      "PushResult": {
+        "type": "object",
+        "required": [
+          "applied",
+          "kept_server",
+          "missing_media"
+        ],
+        "properties": {
+          "applied": {
+            "type": "integer",
+            "description": "Rows written (or merged, for notes).",
+            "minimum": 0
+          },
+          "kept_server": {
+            "type": "integer",
+            "description": "Rows the server kept its own, newer version of.",
+            "minimum": 0
+          },
+          "missing_media": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Media files the server has a record of but not the file: upload them."
+          }
+        }
+      },
       "ReviewCard": {
         "type": "object",
         "required": [
@@ -1736,6 +1998,10 @@
     },
     {
       "name": "meta"
+    },
+    {
+      "name": "sync",
+      "description": "For Nexti apps: push and pull rows, media files"
     }
   ]
 }

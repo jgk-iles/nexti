@@ -12,6 +12,7 @@ pub mod accounts;
 mod api;
 mod auth;
 mod oauth;
+mod sync;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -73,6 +74,7 @@ pub fn app(state: AppState) -> Router {
         ));
     api::router()
         .merge(oauth::router())
+        .merge(sync::router())
         .with_state(state)
         .merge(mcp)
 }

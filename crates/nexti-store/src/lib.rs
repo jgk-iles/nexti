@@ -72,6 +72,8 @@ pub enum StoreError {
     Search(#[from] nexti_core::search::SearchError),
     #[error(transparent)]
     Io(#[from] std::io::Error),
+    #[error("sync: {0}")]
+    Sync(String),
 }
 
 pub type Result<T> = std::result::Result<T, StoreError>;
@@ -82,11 +84,13 @@ mod history;
 mod media;
 mod search;
 mod stats;
+mod sync;
 mod tokens;
 pub use agent::{AgentError, AgentResult, FieldValue, NoteView, Proposal, ProposalItem, Submitted};
 pub use collection::{Collection, DeckSummary, DueCountsView, StudyCard};
 pub use history::{HistoryEntry, actor_label};
 pub use stats::{OptimizeOutcome, Stats};
+pub use sync::{PullPage, PushOutcome, SYNC_TABLES, SyncRow, SyncTarget, safe_media_name};
 pub use tokens::{Scope, TokenInfo};
 
 /// Folder holding a collection's media files: `<collection>.media` beside it.
@@ -140,8 +144,11 @@ impl Store {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.execute_batch(SCHEMA)?;
+        conn.execute_batch(&sync::schema())?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-        Ok(Self { conn })
+        let store = Self { conn };
+        sync::backfill(&store)?;
+        Ok(store)
     }
 
     /// Start a write transaction. It rolls back unless [`Tx::commit`] is called.

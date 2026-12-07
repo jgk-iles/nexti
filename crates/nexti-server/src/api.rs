@@ -959,11 +959,13 @@ impl Modify for BearerAuth {
         health, openapi, whoami, list_decks, create_deck, note_types, search_notes, get_note,
         add_notes, edit_note, search_cards, move_cards, suspend_cards, why_due, review_next,
         review_answer, stats, search_syntax, get_change, proposals, history, undo, export,
-        crate::oauth::login
+        crate::oauth::login, crate::sync::push, crate::sync::pull, crate::sync::get_media,
+        crate::sync::put_media
     ),
     tags(
         (name = "decks"), (name = "notes"), (name = "cards"), (name = "review"),
-        (name = "changes", description = "Proposals, history and undo"), (name = "meta")
+        (name = "changes", description = "Proposals, history and undo"), (name = "meta"),
+        (name = "sync", description = "For Nexti apps: push and pull rows, media files")
     )
 )]
 pub struct ApiDoc;

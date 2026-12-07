@@ -144,6 +144,31 @@ enum Command {
         #[command(subcommand)]
         action: TokenAction,
     },
+    /// Sync with a Nexti server. With no action, syncs now.
+    Sync {
+        #[command(subcommand)]
+        action: Option<SyncAction>,
+    },
+}
+
+#[derive(Subcommand)]
+enum SyncAction {
+    /// Sign in to a server and connect this collection to it; the next
+    /// sync uploads it. The password comes from NEXTI_PASSWORD or stdin.
+    Connect {
+        /// The server's address, e.g. https://nexti.example.com
+        server: String,
+        /// Your user name (leave out on a single-user server).
+        #[arg(long, default_value = "")]
+        user: String,
+        /// A name for this device's token.
+        #[arg(long, default_value = "nexti command line")]
+        device: String,
+    },
+    /// Where this collection syncs and when it last did.
+    Status,
+    /// Stop syncing (nothing is deleted).
+    Disconnect,
 }
 
 #[derive(Subcommand)]
@@ -362,6 +387,58 @@ fn run(cli: Cli) -> Result<()> {
                 .with_context(|| format!("opening collection {}", collection.display()))?;
             let id = nexti_core::CardId(uuid::Uuid::parse_str(&card_id).context("not a card id")?);
             println!("{}", col.why_due(id, time::OffsetDateTime::now_utc())?);
+        }
+        Command::Sync { action } => {
+            let col = Collection::open(&collection)
+                .with_context(|| format!("opening collection {}", collection.display()))?;
+            let col = std::sync::Mutex::new(col);
+            match action {
+                Some(SyncAction::Connect {
+                    server,
+                    user,
+                    device,
+                }) => {
+                    let password = match std::env::var("NEXTI_PASSWORD") {
+                        Ok(p) => p,
+                        Err(_) => {
+                            eprint!("Password: ");
+                            let mut line = String::new();
+                            std::io::stdin().read_line(&mut line)?;
+                            line.trim_end_matches(['\r', '\n']).to_owned()
+                        }
+                    };
+                    nexti_sync::connect(&col, &server, &user, &password, &device)?;
+                    println!("Connected to {server}. Syncing…");
+                    let r = nexti_sync::sync(&col)?;
+                    print_sync(&r);
+                }
+                Some(SyncAction::Status) => match col.lock().unwrap().sync_target()? {
+                    None => println!("Not connected. Use `nexti sync connect <server>`."),
+                    Some(t) => {
+                        let pending = col.lock().unwrap().sync_pending()?.len();
+                        println!("Server: {}", t.server);
+                        match t.last_sync_ms.and_then(|ms| {
+                            time::OffsetDateTime::from_unix_timestamp_nanos(ms as i128 * 1_000_000)
+                                .ok()
+                        }) {
+                            Some(at) => println!(
+                                "Last sync: {}",
+                                at.format(&time::format_description::well_known::Rfc3339)?
+                            ),
+                            None => println!("Last sync: never"),
+                        }
+                        println!("Changes waiting to go up: {pending}");
+                    }
+                },
+                Some(SyncAction::Disconnect) => {
+                    col.lock().unwrap().sync_disconnect()?;
+                    println!("Disconnected. The collection stays as it is.");
+                }
+                None => {
+                    let r = nexti_sync::sync(&col)?;
+                    print_sync(&r);
+                }
+            }
         }
         Command::Token { action } => {
             let mut col = Collection::open(&collection)
@@ -640,4 +717,17 @@ fn default_collection() -> Result<PathBuf> {
     let dirs = directories::ProjectDirs::from("", "", "nexti")
         .context("could not find a home folder; pass --collection")?;
     Ok(dirs.data_dir().join("collection.nexti"))
+}
+
+fn print_sync(r: &nexti_sync::SyncReport) {
+    println!(
+        "Synced: {} sent, {} received, {} files up, {} files down.",
+        r.pushed, r.pulled, r.media_up, r.media_down
+    );
+    if r.kept_server > 0 {
+        println!(
+            "{} of your changes were older than the server's and were kept in history only.",
+            r.kept_server
+        );
+    }
 }

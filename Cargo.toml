@@ -12,6 +12,7 @@ default-members = [
     "crates/nexti-cli",
     "crates/nexti-acp",
     "crates/nexti-mcp",
+    "crates/nexti-sync",
 ]
 
 [workspace.package]
@@ -28,8 +29,10 @@ nexti-store = { path = "crates/nexti-store" }
 nexti-import = { path = "crates/nexti-import" }
 nexti-acp = { path = "crates/nexti-acp" }
 nexti-mcp = { path = "crates/nexti-mcp" }
+nexti-sync = { path = "crates/nexti-sync" }
 
 anyhow = "1"
+ureq = { version = "3", features = ["json"] }
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
