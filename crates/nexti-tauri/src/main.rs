@@ -84,6 +84,7 @@ fn main() -> Result<()> {
             commands::mark_typed,
             commands::undo,
             commands::decide,
+            commands::decide_items,
             commands::import,
             commands::data_version,
             pair::pair_agents,

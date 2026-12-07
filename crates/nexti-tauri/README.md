@@ -40,3 +40,9 @@ still shows a blank window or "Error 71", try `__NV_DISABLE_EXPLICIT_SYNC=1`.
 Same as the GPUI app: `J`/`K` move, `←`/`→` fold, `Enter` study, `Space`
 show answer or Good, `1`–`4` rate, `U` undo, `P` proposals, `C` pair,
 `I` import, `Esc` back.
+
+On Proposals, every change in a proposal (each card, edit or new deck) is
+listed; the selected one is shown in full on the right, with its card
+rendered and old values struck through for edits. `J`/`K` move, `Enter`
+accepts the change, `X` rejects it, `Space` flips the preview, `A` accepts
+everything.

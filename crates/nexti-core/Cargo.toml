@@ -11,6 +11,9 @@ repository.workspace = true
 [dependencies]
 fsrs.workspace = true
 math-core.workspace = true
+sha1.workspace = true
+hex.workspace = true
+regex.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 uuid.workspace = true

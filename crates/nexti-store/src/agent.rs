@@ -32,6 +32,46 @@ pub struct Proposal {
     pub change: ChangeSet,
     pub created_at: OffsetDateTime,
     pub summary: Vec<String>,
+    /// One entry per op, with the detail a review screen needs.
+    pub items: Vec<ProposalItem>,
+}
+
+/// One op of a proposal, spelled out for review: which deck and note type,
+/// every field (with the old value for edits), tags, and a rendered card.
+#[derive(Debug, Clone, Serialize)]
+pub struct ProposalItem {
+    /// Position in the proposal's ops; pass it to `accept_items` or
+    /// `reject_items`.
+    pub index: usize,
+    /// "create_deck", "add_note", "update_note", "set_tags", "move_cards",
+    /// "suspend", "unsuspend" or "other".
+    pub kind: &'static str,
+    /// The same one line as `Proposal::summary`.
+    pub summary: String,
+    pub deck: Option<String>,
+    pub note_type: Option<String>,
+    /// Every field of the note, in note-type order. Empty for ops that are
+    /// not about one note's content.
+    pub fields: Vec<FieldValue>,
+    /// Tags after the change.
+    pub tags: Vec<String>,
+    /// Tags before the change, for tag edits.
+    pub old_tags: Option<Vec<String>>,
+    /// How many cards the note makes (new notes) or has (edits).
+    pub cards: usize,
+    /// The note's first card, rendered with the new values. Large, so it
+    /// is left out of serialized output (agents have `preview_card`).
+    #[serde(skip_serializing)]
+    pub preview: Option<RenderedCard>,
+}
+
+/// A field's value, plus what it was before when an edit changes it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FieldValue {
+    pub name: String,
+    pub value: String,
+    /// Set only when an edit changes this field.
+    pub old: Option<String>,
 }
 
 /// A note as agents see it: fields by name.
@@ -92,13 +132,95 @@ impl Collection {
         fields: &BTreeMap<String, String>,
         tags: Vec<String>,
     ) -> AgentResult<Op> {
-        let nt = self.note_type_by_name(note_type)?;
-        let deck = self
+        let deck = self.find_deck(deck)?.ok_or_else(|| {
+            invalid(format!(
+                "no deck named {deck:?}; use list_decks, or create_deck to propose a new one"
+            ))
+        })?;
+        self.note_op_in(deck.id, note_type, fields, tags)
+    }
+
+    /// Ops that add notes to a deck by name, proposing the deck (and any
+    /// missing parents) first when it doesn't exist yet.
+    pub fn add_notes_ops(
+        &self,
+        deck: &str,
+        note_type: &str,
+        notes: Vec<(BTreeMap<String, String>, Vec<String>)>,
+    ) -> AgentResult<Vec<Op>> {
+        let (deck, mut ops) = self.deck_ops(deck)?;
+        for (i, (fields, tags)) in notes.into_iter().enumerate() {
+            let op = self
+                .note_op_in(deck, note_type, &fields, tags)
+                .map_err(|e| invalid(format!("note {}: {e}", i + 1)))?;
+            ops.push(op);
+        }
+        Ok(ops)
+    }
+
+    /// Ops that create a deck by its full name ("Spanish::Restaurant"),
+    /// with any missing parent decks. Errors if it already exists.
+    pub fn create_deck_ops(&self, name: &str) -> AgentResult<Vec<Op>> {
+        let (_, ops) = self.deck_ops(name)?;
+        if ops.is_empty() {
+            return Err(invalid(format!("a deck named {name:?} already exists")));
+        }
+        Ok(ops)
+    }
+
+    /// The deck with this name (ignoring case, as Anki does), if any.
+    fn find_deck(&self, name: &str) -> Result<Option<Deck>> {
+        let name = normalize_deck_name(name).unwrap_or_default().to_lowercase();
+        Ok(self
             .store
             .decks()?
             .into_iter()
-            .find(|d| d.name == deck)
-            .ok_or_else(|| invalid(format!("no deck named {deck:?}; use list_decks")))?;
+            .find(|d| d.name.to_lowercase() == name))
+    }
+
+    /// The id of the named deck, plus the `CreateDeck` ops needed if it or
+    /// its parents don't exist yet.
+    fn deck_ops(&self, name: &str) -> AgentResult<(DeckId, Vec<Op>)> {
+        let name = normalize_deck_name(name)?;
+        let existing = self.store.decks()?;
+        let mut ops = Vec::new();
+        let mut id = None;
+        let mut path = String::new();
+        for part in name.split("::") {
+            if !path.is_empty() {
+                path.push_str("::");
+            }
+            path.push_str(part);
+            let lower = path.to_lowercase();
+            match existing.iter().find(|d| d.name.to_lowercase() == lower) {
+                Some(d) => {
+                    // Keep the existing spelling for the rest of the path.
+                    path = d.name.clone();
+                    id = Some(d.id);
+                }
+                None => {
+                    let deck = Deck {
+                        id: DeckId::new(),
+                        name: path.clone(),
+                        description: String::new(),
+                        config: None,
+                    };
+                    id = Some(deck.id);
+                    ops.push(Op::CreateDeck { deck });
+                }
+            }
+        }
+        Ok((id.expect("a name has at least one part"), ops))
+    }
+
+    fn note_op_in(
+        &self,
+        deck: DeckId,
+        note_type: &str,
+        fields: &BTreeMap<String, String>,
+        tags: Vec<String>,
+    ) -> AgentResult<Op> {
+        let nt = self.note_type_by_name(note_type)?;
         let names: Vec<&str> = nt.fields.iter().map(|f| f.name.as_str()).collect();
         if let Some(unknown) = fields.keys().find(|k| !names.contains(&k.as_str())) {
             return Err(invalid(format!(
@@ -111,7 +233,7 @@ impl Collection {
             .map(|n| fields.get(*n).cloned().unwrap_or_default())
             .collect();
         Ok(Op::AddNote {
-            deck: deck.id,
+            deck,
             note: Note {
                 id: NoteId::new(),
                 guid: uuid::Uuid::now_v7().simple().to_string(),
@@ -150,11 +272,8 @@ impl Collection {
                 )));
             }
         }
-        let summary = change
-            .ops
-            .iter()
-            .map(|op| self.validate(op))
-            .collect::<AgentResult<Vec<_>>>()?;
+        let resolved = self.resolve_decks(&change.ops)?;
+        let summary = self.validate_all(&resolved)?;
         let auto = self.auto_mode(&change.actor)?;
         let mode = effective_mode(&change.actor, requested, auto);
         let status = match mode {
@@ -167,7 +286,7 @@ impl Collection {
             }
             WriteMode::Apply => {
                 let tx = self.store.begin()?;
-                apply_ops(&tx, &change.ops, now)?;
+                apply_ops(&tx, &resolved, now)?;
                 tx.record_change(&change, ChangeStatus::Applied)?;
                 tx.commit()?;
                 "applied"
@@ -204,11 +323,13 @@ impl Collection {
                 ops: serde_json::from_str(&ops)?,
                 idempotency_key: key,
             };
-            let summary = change.ops.iter().map(|op| self.describe(op)).collect();
+            let summary = self.describe_all(&change.ops);
+            let items = self.items_for(&change.ops, &summary)?;
             out.push(Proposal {
                 change,
                 created_at: from_ms(at)?,
                 summary,
+                items,
             });
         }
         Ok(out)
@@ -252,14 +373,193 @@ impl Collection {
             .into_iter()
             .find(|p| p.change.id == id)
             .ok_or_else(|| invalid("no such pending proposal"))?;
-        for op in &proposal.change.ops {
-            self.validate(op)?;
-        }
+        let ops = self.resolve_decks(&proposal.change.ops)?;
+        self.validate_all(&ops)?;
         let tx = self.store.begin()?;
-        apply_ops(&tx, &proposal.change.ops, now)?;
+        apply_ops(&tx, &ops, now)?;
         tx.set_change_status(id, ChangeStatus::Applied)?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// Accept part of a proposal: apply the ops at `indices` (plus any new
+    /// decks they need from the same proposal) and leave the rest waiting.
+    /// The accepted part is logged as its own applied change by the same
+    /// actor. Accepting every op is the same as `accept`.
+    pub fn accept_items(
+        &mut self,
+        id: ChangeId,
+        indices: &[usize],
+        now: OffsetDateTime,
+    ) -> AgentResult<()> {
+        let proposal = self.pending(id)?;
+        let ops = &proposal.change.ops;
+        let keep = with_needed_decks(ops, indices)?;
+        if keep.len() == ops.len() {
+            return self.accept(id, now);
+        }
+        let (taken, rest) = split_ops(ops, &keep);
+        let resolved = self.resolve_decks(&taken)?;
+        self.validate_all(&resolved)?;
+        let part = ChangeSet {
+            id: ChangeId::new(),
+            actor: proposal.change.actor.clone(),
+            ops: taken,
+            idempotency_key: None,
+        };
+        let tx = self.store.begin()?;
+        apply_ops(&tx, &resolved, now)?;
+        tx.record_change(&part, ChangeStatus::Applied)?;
+        tx.set_change_ops(id, &rest)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Reject part of a proposal: drop the ops at `indices` and leave the
+    /// rest waiting. Rejecting a new deck also drops the notes going into
+    /// it. The rejected part is logged as its own rejected change.
+    pub fn reject_items(&mut self, id: ChangeId, indices: &[usize]) -> AgentResult<()> {
+        let proposal = self.pending(id)?;
+        let ops = &proposal.change.ops;
+        let drop = with_dependents(ops, indices)?;
+        if drop.len() == ops.len() {
+            return self.reject(id);
+        }
+        let (taken, rest) = split_ops(ops, &drop);
+        let part = ChangeSet {
+            id: ChangeId::new(),
+            actor: proposal.change.actor.clone(),
+            ops: taken,
+            idempotency_key: None,
+        };
+        let tx = self.store.begin()?;
+        tx.record_change(&part, ChangeStatus::Rejected)?;
+        tx.set_change_ops(id, &rest)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn pending(&self, id: ChangeId) -> AgentResult<Proposal> {
+        self.proposals()?
+            .into_iter()
+            .find(|p| p.change.id == id)
+            .ok_or_else(|| invalid("no such pending proposal"))
+    }
+
+    /// Spell out each op for review. `summary` is `describe_all(ops)`.
+    fn items_for(&self, ops: &[Op], summary: &[String]) -> Result<Vec<ProposalItem>> {
+        let note_types = self.store.note_types()?;
+        let mut decks = self.store.decks()?;
+        let edits = ops
+            .iter()
+            .any(|op| matches!(op, Op::UpdateNoteFields { .. } | Op::SetTags { .. }));
+        let notes: HashMap<NoteId, Note> = if edits {
+            self.store.notes()?.into_iter().map(|n| (n.id, n)).collect()
+        } else {
+            HashMap::new()
+        };
+        let deck_name = |decks: &[Deck], id: &DeckId| {
+            decks.iter().find(|d| d.id == *id).map(|d| d.name.clone())
+        };
+        let mut out = Vec::with_capacity(ops.len());
+        for (index, op) in ops.iter().enumerate() {
+            let mut item = ProposalItem {
+                index,
+                kind: "other",
+                summary: summary.get(index).cloned().unwrap_or_default(),
+                deck: None,
+                note_type: None,
+                fields: Vec::new(),
+                tags: Vec::new(),
+                old_tags: None,
+                cards: 0,
+                preview: None,
+            };
+            // A note's fields, rendered first card and card count.
+            let describe_note = |item: &mut ProposalItem,
+                                 nt: &NoteType,
+                                 values: &[String],
+                                 old: Option<&[String]>,
+                                 tags: &[String]| {
+                item.note_type = Some(nt.name.clone());
+                item.fields = nt
+                    .fields
+                    .iter()
+                    .enumerate()
+                    .map(|(i, f)| {
+                        let value = values.get(i).cloned().unwrap_or_default();
+                        let before = old.and_then(|o| o.get(i)).cloned().unwrap_or_default();
+                        FieldValue {
+                            name: f.name.clone(),
+                            old: (old.is_some() && before != value).then_some(before),
+                            value,
+                        }
+                    })
+                    .collect();
+                let ords = card_ordinals(nt, values);
+                item.cards = ords.len();
+                item.preview = ords.first().map(|&ordinal| {
+                    render_card(&CardContext {
+                        note_type: nt,
+                        fields: values,
+                        tags,
+                        deck: item.deck.as_deref().unwrap_or(""),
+                        ordinal,
+                        flag: 0,
+                    })
+                });
+            };
+            match op {
+                Op::CreateDeck { deck } => {
+                    item.kind = "create_deck";
+                    item.deck = Some(deck.name.clone());
+                    decks.push(deck.clone());
+                }
+                Op::AddNote { deck, note } => {
+                    item.kind = "add_note";
+                    item.deck = deck_name(&decks, deck);
+                    item.tags = note.tags.clone();
+                    if let Some(nt) = note_types.iter().find(|n| n.id == note.note_type) {
+                        describe_note(&mut item, nt, &note.fields, None, &note.tags);
+                    }
+                }
+                Op::UpdateNoteFields { note, fields } => {
+                    item.kind = "update_note";
+                    if let Some(existing) = notes.get(note) {
+                        item.tags = existing.tags.clone();
+                        if let Some(nt) = note_types.iter().find(|n| n.id == existing.note_type) {
+                            describe_note(
+                                &mut item,
+                                nt,
+                                fields,
+                                Some(&existing.fields),
+                                &existing.tags,
+                            );
+                        }
+                    }
+                }
+                Op::SetTags { note, tags } => {
+                    item.kind = "set_tags";
+                    item.tags = tags.clone();
+                    if let Some(existing) = notes.get(note) {
+                        item.old_tags = Some(existing.tags.clone());
+                        if let Some(nt) = note_types.iter().find(|n| n.id == existing.note_type) {
+                            describe_note(&mut item, nt, &existing.fields, None, tags);
+                            item.fields.iter_mut().for_each(|f| f.old = None);
+                        }
+                    }
+                }
+                Op::MoveCards { deck, .. } => {
+                    item.kind = "move_cards";
+                    item.deck = deck_name(&decks, deck);
+                }
+                Op::Suspend { .. } => item.kind = "suspend",
+                Op::Unsuspend { .. } => item.kind = "unsuspend",
+                _ => {}
+            }
+            out.push(item);
+        }
+        Ok(out)
     }
 
     pub fn reject(&mut self, id: ChangeId) -> AgentResult<()> {
@@ -272,11 +572,18 @@ impl Collection {
         Ok(())
     }
 
-    /// Search notes. Space-separated terms, all must match:
-    /// `deck:Name` (with subdecks), `tag:name`, `note:Type`, anything else is
-    /// a case-insensitive match on field text. The full Anki search syntax
-    /// comes with M3.1.
+    /// Notes with at least one card matching an Anki-style search (see
+    /// `nexti_core::search`), in collection order.
     pub fn search_notes(&self, query: &str, limit: usize) -> Result<Vec<NoteView>> {
+        let matched: std::collections::HashSet<NoteId> = self
+            .search_cards(query, OffsetDateTime::now_utc())?
+            .into_iter()
+            .map(|c| c.note)
+            .collect();
+        self.note_views(|id| matched.contains(&id), limit)
+    }
+
+    fn note_views(&self, keep: impl Fn(NoteId) -> bool, limit: usize) -> Result<Vec<NoteView>> {
         let note_types: HashMap<NoteTypeId, NoteType> = self
             .store
             .note_types()?
@@ -305,52 +612,26 @@ impl Collection {
                 }
             }
         }
-        let terms: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
         let mut out = Vec::new();
         for note in self.store.notes()? {
+            if out.len() >= limit {
+                break;
+            }
+            if !keep(note.id) {
+                continue;
+            }
             let Some(nt) = note_types.get(&note.note_type) else {
                 continue;
             };
             let (deck_names, cards) = note_decks.get(&note.id).cloned().unwrap_or_default();
-            let text = note
-                .fields
-                .iter()
-                .map(|f| strip_html(f).to_lowercase())
-                .collect::<Vec<_>>()
-                .join("\u{1f}");
-            let matches = terms.iter().all(|t| {
-                if let Some(d) = t.strip_prefix("deck:") {
-                    deck_names.iter().any(|n| {
-                        let n = n.to_lowercase();
-                        n == d || n.starts_with(&format!("{d}::"))
-                    })
-                } else if let Some(tag) = t.strip_prefix("tag:") {
-                    note.tags.iter().any(|x| {
-                        let x = x.to_lowercase();
-                        x == tag || x.starts_with(&format!("{tag}::"))
-                    })
-                } else if let Some(n) = t.strip_prefix("note:") {
-                    nt.name.to_lowercase() == n
-                } else {
-                    text.contains(t.as_str())
-                }
-            });
-            if !matches {
-                continue;
-            }
             out.push(note_view(&note, nt, deck_names, cards));
-            if out.len() >= limit {
-                break;
-            }
         }
         Ok(out)
     }
 
     pub fn note(&self, id: NoteId) -> AgentResult<NoteView> {
-        let id_str = id.0.to_string();
-        self.search_notes("", usize::MAX)?
-            .into_iter()
-            .find(|n| n.id.0.to_string() == id_str)
+        self.note_views(|n| n == id, 1)?
+            .pop()
             .ok_or_else(|| invalid("no such note"))
     }
 
@@ -393,11 +674,72 @@ impl Collection {
             .ok_or_else(|| invalid(format!("no note type named {name:?}; available: {names:?}")))
     }
 
-    /// Check an op can be applied; returns its one-line description.
-    fn validate(&self, op: &Op) -> AgentResult<String> {
+    /// Drop `CreateDeck` ops for decks that exist by now (say another
+    /// proposal created them first) and point their notes at the existing
+    /// deck, so two proposals for the same new deck can both be accepted.
+    fn resolve_decks(&self, ops: &[Op]) -> AgentResult<Vec<Op>> {
+        let mut remap: HashMap<DeckId, DeckId> = HashMap::new();
+        let mut out = Vec::with_capacity(ops.len());
+        for op in ops {
+            match op {
+                Op::CreateDeck { deck } => match self.find_deck(&deck.name)? {
+                    Some(existing) => {
+                        remap.insert(deck.id, existing.id);
+                    }
+                    None => out.push(op.clone()),
+                },
+                Op::AddNote { deck, note } => out.push(Op::AddNote {
+                    deck: *remap.get(deck).unwrap_or(deck),
+                    note: note.clone(),
+                }),
+                Op::MoveCards { cards, deck } => out.push(Op::MoveCards {
+                    cards: cards.clone(),
+                    deck: *remap.get(deck).unwrap_or(deck),
+                }),
+                _ => out.push(op.clone()),
+            }
+        }
+        Ok(out)
+    }
+
+    /// Check ops can be applied in order; returns one line per op.
+    fn validate_all(&self, ops: &[Op]) -> AgentResult<Vec<String>> {
+        let mut decks = self.store.decks()?;
+        let mut out = Vec::with_capacity(ops.len());
+        for op in ops {
+            out.push(self.validate(op, &decks)?);
+            if let Op::CreateDeck { deck } = op {
+                decks.push(deck.clone());
+            }
+        }
+        Ok(out)
+    }
+
+    /// Check an op can be applied, given the decks that exist at that
+    /// point; returns its one-line description.
+    fn validate(&self, op: &Op, decks: &[Deck]) -> AgentResult<String> {
         match op {
+            Op::CreateDeck { deck } => {
+                let name = normalize_deck_name(&deck.name)?;
+                if name != deck.name {
+                    return Err(invalid(format!("deck name {:?} is not tidy", deck.name)));
+                }
+                let lower = name.to_lowercase();
+                if decks.iter().any(|d| d.name.to_lowercase() == lower) {
+                    return Err(invalid(format!("a deck named {name:?} already exists")));
+                }
+                if decks.iter().any(|d| d.id == deck.id) {
+                    return Err(invalid("deck id already in use"));
+                }
+                if let Some((parent, _)) = name.rsplit_once("::") {
+                    let parent = parent.to_lowercase();
+                    if !decks.iter().any(|d| d.name.to_lowercase() == parent) {
+                        return Err(invalid(format!("the parent of {name:?} does not exist")));
+                    }
+                }
+            }
             Op::AddNote { deck, note } => {
-                if !self.store.decks()?.iter().any(|d| d.id == *deck) {
+                if !decks.iter().any(|d| d.id == *deck) {
                     return Err(invalid("deck does not exist"));
                 }
                 let nt = self
@@ -435,7 +777,7 @@ impl Collection {
                 self.note(*note)?;
             }
             Op::MoveCards { deck, .. } => {
-                if !self.store.decks()?.iter().any(|d| d.id == *deck) {
+                if !decks.iter().any(|d| d.id == *deck) {
                     return Err(invalid("deck does not exist"));
                 }
             }
@@ -444,16 +786,34 @@ impl Collection {
                 return Err(invalid("this kind of change cannot be submitted"));
             }
         }
-        Ok(self.describe(op))
+        Ok(self.describe_with(op, decks))
+    }
+
+    /// One line per op for the review screen. Notes going into a deck the
+    /// same change creates show that deck's name.
+    pub fn describe_all(&self, ops: &[Op]) -> Vec<String> {
+        let mut decks = self.store.decks().unwrap_or_default();
+        ops.iter()
+            .map(|op| {
+                if let Op::CreateDeck { deck } = op {
+                    decks.push(deck.clone());
+                }
+                self.describe_with(op, &decks)
+            })
+            .collect()
     }
 
     /// One line describing an op for the review screen.
     pub fn describe(&self, op: &Op) -> String {
+        self.describe_all(std::slice::from_ref(op)).remove(0)
+    }
+
+    fn describe_with(&self, op: &Op, decks: &[Deck]) -> String {
         let deck_name = |id: &DeckId| {
-            self.store
-                .decks()
-                .ok()
-                .and_then(|d| d.into_iter().find(|d| d.id == *id).map(|d| d.name))
+            decks
+                .iter()
+                .find(|d| d.id == *id)
+                .map(|d| d.name.clone())
                 .unwrap_or_else(|| "?".into())
         };
         let nt = |id: &NoteTypeId| {
@@ -472,6 +832,7 @@ impl Collection {
             }
         };
         match op {
+            Op::CreateDeck { deck } => format!("New deck: {}", deck.name),
             Op::AddNote { deck, note } => {
                 let fields = match nt(&note.note_type) {
                     Some(nt) => nt
@@ -509,6 +870,17 @@ impl Collection {
     }
 }
 
+/// Tidy a deck name: trim each `::` part; no empty parts.
+fn normalize_deck_name(name: &str) -> AgentResult<String> {
+    let parts: Vec<&str> = name.split("::").map(str::trim).collect();
+    if parts.iter().any(|p| p.is_empty()) {
+        return Err(invalid(format!(
+            "{name:?} is not a valid deck name; use names like \"Spanish::Restaurant\""
+        )));
+    }
+    Ok(parts.join("::"))
+}
+
 fn short_id(id: &uuid::Uuid) -> String {
     id.simple().to_string()[..8].to_owned()
 }
@@ -537,10 +909,110 @@ fn note_view(note: &Note, nt: &NoteType, decks: Vec<String>, cards: usize) -> No
     }
 }
 
+/// The deck an op puts things in, if any.
+fn target_deck(op: &Op) -> Option<DeckId> {
+    match op {
+        Op::AddNote { deck, .. } | Op::MoveCards { deck, .. } => Some(*deck),
+        _ => None,
+    }
+}
+
+/// Indices of the `CreateDeck` ops in `ops` that creating `deck` needs:
+/// the deck itself and any parents created in the same change.
+fn deck_chain(ops: &[Op], deck: DeckId) -> Vec<usize> {
+    let created: Vec<(usize, &Deck)> = ops
+        .iter()
+        .enumerate()
+        .filter_map(|(i, op)| match op {
+            Op::CreateDeck { deck } => Some((i, deck)),
+            _ => None,
+        })
+        .collect();
+    let Some((_, target)) = created.iter().find(|(_, d)| d.id == deck) else {
+        return Vec::new();
+    };
+    let name = target.name.to_lowercase();
+    created
+        .iter()
+        .filter(|(_, d)| {
+            let n = d.name.to_lowercase();
+            n == name || name.starts_with(&format!("{n}::"))
+        })
+        .map(|(i, _)| *i)
+        .collect()
+}
+
+fn check_indices(ops: &[Op], indices: &[usize]) -> AgentResult<()> {
+    if indices.is_empty() {
+        return Err(invalid("choose at least one item"));
+    }
+    if let Some(bad) = indices.iter().find(|&&i| i >= ops.len()) {
+        return Err(invalid(format!("no item {bad} in this proposal")));
+    }
+    Ok(())
+}
+
+/// `indices` plus the new decks (from the same change) those ops need.
+fn with_needed_decks(ops: &[Op], indices: &[usize]) -> AgentResult<Vec<usize>> {
+    check_indices(ops, indices)?;
+    let mut keep: Vec<usize> = indices.to_vec();
+    for &i in indices {
+        let deck = match &ops[i] {
+            Op::CreateDeck { deck } => Some(deck.id),
+            op => target_deck(op),
+        };
+        if let Some(deck) = deck {
+            keep.extend(deck_chain(ops, deck));
+        }
+    }
+    keep.sort_unstable();
+    keep.dedup();
+    Ok(keep)
+}
+
+/// `indices` plus everything that depends on a new deck among them: its
+/// subdecks and anything going into it or them.
+fn with_dependents(ops: &[Op], indices: &[usize]) -> AgentResult<Vec<usize>> {
+    check_indices(ops, indices)?;
+    let mut drop: Vec<usize> = indices.to_vec();
+    for &i in indices {
+        let Op::CreateDeck { deck: gone } = &ops[i] else {
+            continue;
+        };
+        for (j, op) in ops.iter().enumerate() {
+            let needs = match op {
+                Op::CreateDeck { deck } => deck_chain(ops, deck.id).contains(&i),
+                other => target_deck(other).is_some_and(|d| deck_chain(ops, d).contains(&i)),
+            };
+            if needs || matches!(op, Op::CreateDeck { deck } if deck.id == gone.id) {
+                drop.push(j);
+            }
+        }
+    }
+    drop.sort_unstable();
+    drop.dedup();
+    Ok(drop)
+}
+
+/// Ops at the (sorted) `chosen` indices, and the rest, both in order.
+fn split_ops(ops: &[Op], chosen: &[usize]) -> (Vec<Op>, Vec<Op>) {
+    let mut taken = Vec::new();
+    let mut rest = Vec::new();
+    for (i, op) in ops.iter().enumerate() {
+        if chosen.binary_search(&i).is_ok() {
+            taken.push(op.clone());
+        } else {
+            rest.push(op.clone());
+        }
+    }
+    (taken, rest)
+}
+
 /// Apply validated ops inside a transaction.
 fn apply_ops(tx: &Tx<'_>, ops: &[Op], now: OffsetDateTime) -> Result<()> {
     for op in ops {
         match op {
+            Op::CreateDeck { deck } => tx.insert_deck(deck)?,
             Op::AddNote { deck, note } => {
                 let note_type = note_type_for(tx, note.note_type)?;
                 let mut note = note.clone();
