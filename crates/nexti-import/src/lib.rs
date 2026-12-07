@@ -5,12 +5,14 @@
 //! Entry point: [`import_package`], which returns an [`ImportReport`].
 
 pub mod anki;
+mod export;
 mod import;
 pub mod media;
 pub mod package;
 mod proto;
 pub mod report;
 
+pub use export::{ExportOptions, ExportSummary, export_apkg, export_full};
 pub use import::{ImportOptions, import_package};
 pub use package::{CollectionFormat, Package, PackageMedia, detect_format};
 pub use report::{Counts, ImportReport, Issue, Tally};

@@ -341,6 +341,86 @@
         ]
       }
     },
+    "/v1/export": {
+      "get": {
+        "tags": [
+          "meta"
+        ],
+        "operationId": "export",
+        "parameters": [
+          {
+            "name": "format",
+            "in": "path",
+            "description": "\"apkg\" (an Anki package, the default) or \"full\" (Nexti's open format:\na zip of JSON, a SQLite copy and the media).",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "deck",
+            "in": "path",
+            "description": "apkg only: this deck and its subdecks.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "scheduling",
+            "in": "path",
+            "description": "apkg only: false leaves out due dates and history (default true).",
+            "required": true,
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "media",
+            "in": "path",
+            "description": "apkg only: false leaves out media files (default true).",
+            "required": true,
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The package (application/zip)",
+            "content": {
+              "application/zip": {}
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/v1/history": {
       "get": {
         "tags": [

@@ -306,6 +306,20 @@ pub struct DeckQuery {
     deck: String,
 }
 
+#[derive(Deserialize, IntoParams)]
+pub struct ExportQuery {
+    /// "apkg" (an Anki package, the default) or "full" (Nexti's open format:
+    /// a zip of JSON, a SQLite copy and the media).
+    #[serde(default)]
+    format: Option<String>,
+    /// apkg only: this deck and its subdecks.
+    deck: Option<String>,
+    /// apkg only: false leaves out due dates and history (default true).
+    scheduling: Option<bool>,
+    /// apkg only: false leaves out media files (default true).
+    media: Option<bool>,
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct Text {
     text: String,
@@ -851,6 +865,79 @@ async fn undo(
     submit(&mut col, &auth.0, set.ops, body.mode, None)
 }
 
+#[utoipa::path(get, path = "/v1/export", tag = "meta", security(("token" = [])), params(ExportQuery),
+    responses((status = 200, description = "The package (application/zip)", content_type = "application/zip"),
+        (status = 403, body = ErrorBody)))]
+async fn export(
+    State(s): State<AppState>,
+    auth: Auth,
+    Query(q): Query<ExportQuery>,
+) -> Result<Response, ApiError> {
+    auth.need(Scope::Read)?;
+    let full = match q.format.as_deref() {
+        None | Some("apkg") => false,
+        Some("full") => true,
+        Some(other) => return Err(ApiError::invalid(format!("unknown format {other:?}"))),
+    };
+    let limited = !auth.0.decks.is_empty();
+    let tmp = tempfile::tempdir().map_err(ApiError::internal)?;
+    let out = tmp.path().join("export.zip");
+    let col = s.col.lock().unwrap();
+    let name = if full {
+        if limited || q.deck.is_some() {
+            return Err(ApiError::forbidden(
+                "the full export is the whole collection: it needs a token for all decks and no deck",
+            ));
+        }
+        nexti_import::export_full(col.store(), col.media_dir(), &out)
+            .map_err(ApiError::internal)?;
+        "nexti-export.zip".to_owned()
+    } else {
+        let deck = match &q.deck {
+            Some(d) => {
+                let deck = col.deck_by_name(d)?;
+                if !auth.0.allows_deck_name(&deck.name) {
+                    return Err(ApiError::forbidden(
+                        "that deck is outside this token's decks",
+                    ));
+                }
+                Some(deck)
+            }
+            None if limited => {
+                return Err(ApiError::forbidden("a deck-limited token must name a deck"));
+            }
+            None => None,
+        };
+        let opts = nexti_import::ExportOptions {
+            deck: deck.as_ref().map(|d| d.id),
+            scheduling: q.scheduling.unwrap_or(true),
+            media: q.media.unwrap_or(true),
+        };
+        nexti_import::export_apkg(col.store(), col.media_dir(), &out, &opts)
+            .map_err(ApiError::internal)?;
+        let stem: String = deck
+            .map(|d| d.name.replace("::", "-"))
+            .unwrap_or_else(|| "collection".into())
+            .chars()
+            .filter(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | ' '))
+            .collect();
+        format!("{stem}.apkg")
+    };
+    drop(col);
+    let bytes = std::fs::read(&out).map_err(ApiError::internal)?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/zip".to_owned()),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{name}\""),
+            ),
+        ],
+        bytes,
+    )
+        .into_response())
+}
+
 #[utoipa::path(get, path = "/v1/token", tag = "meta", security(("token" = [])),
     responses((status = 200, body = TokenOut, description = "The token making this request")))]
 async fn whoami(auth: Auth) -> Json<TokenOut> {
@@ -890,6 +977,7 @@ pub fn router() -> Router<AppState> {
         .route("/v1/proposals", get(proposals))
         .route("/v1/history", get(history))
         .route("/v1/undo", post(undo))
+        .route("/v1/export", get(export))
         .fallback(|| async { ApiError::not_found("no such endpoint; see /v1/openapi.json") })
 }
 
@@ -923,7 +1011,7 @@ impl Modify for BearerAuth {
     paths(
         health, openapi, whoami, list_decks, create_deck, note_types, search_notes, get_note,
         add_notes, edit_note, search_cards, move_cards, suspend_cards, why_due, review_next,
-        review_answer, stats, search_syntax, get_change, proposals, history, undo
+        review_answer, stats, search_syntax, get_change, proposals, history, undo, export
     ),
     tags(
         (name = "decks"), (name = "notes"), (name = "cards"), (name = "review"),

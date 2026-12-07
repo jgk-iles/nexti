@@ -384,6 +384,51 @@ pub fn decide_items(
     }
 }
 
+/// Export the collection: an `.apkg`, or Nexti's full export when the
+/// chosen name ends in `.zip`. Returns a line for the status bar, or null if
+/// the user cancelled.
+#[tauri::command]
+pub async fn export(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> CmdResult<Option<String>> {
+    let Some(file) = app
+        .dialog()
+        .file()
+        .set_title("Export")
+        .set_file_name("collection.apkg")
+        .add_filter("Anki package", &["apkg"])
+        .add_filter("Nexti full export (JSON, SQLite and media)", &["zip"])
+        .blocking_save_file()
+    else {
+        return Ok(None);
+    };
+    let path = file.into_path().map_err(err)?;
+    let inner = state.inner.lock().unwrap();
+    let full = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+    let s = if full {
+        nexti_import::export_full(inner.col.store(), inner.col.media_dir(), &path)
+    } else {
+        nexti_import::export_apkg(
+            inner.col.store(),
+            inner.col.media_dir(),
+            &path,
+            &nexti_import::ExportOptions::default(),
+        )
+    }
+    .map_err(|e| format!("Export failed: {e:#}"))?;
+    Ok(Some(format!(
+        "Exported {} notes, {} cards, {} reviews and {} media files to {}.",
+        s.notes,
+        s.cards,
+        s.reviews,
+        s.media,
+        path.file_name().unwrap_or_default().to_string_lossy()
+    )))
+}
+
 /// Pick an `.apkg`/`.colpkg` and import it. Returns a line for the status
 /// bar, or null if the user cancelled.
 #[tauri::command]

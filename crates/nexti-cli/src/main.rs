@@ -41,6 +41,25 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Export to an Anki package (.apkg), or with --full to Nexti's open
+    /// format (a zip of JSON, a SQLite copy and the media).
+    Export {
+        /// The file to write.
+        out: PathBuf,
+        /// Only this deck and its subdecks.
+        #[arg(long)]
+        deck: Option<String>,
+        /// Leave out due dates and review history (every card new), for
+        /// sharing a deck.
+        #[arg(long)]
+        no_scheduling: bool,
+        /// Leave out media files.
+        #[arg(long)]
+        no_media: bool,
+        /// Nexti's full export instead of an .apkg.
+        #[arg(long)]
+        full: bool,
+    },
     /// List decks with what is due today (new, learning, review).
     Decks,
     /// Train FSRS on your review history for a preset (default: the default
@@ -191,6 +210,47 @@ fn run(cli: Cli) -> Result<()> {
         None => default_collection()?,
     };
     match cli.command {
+        Command::Export {
+            out,
+            deck,
+            no_scheduling,
+            no_media,
+            full,
+        } => {
+            let col = Collection::open(&collection)
+                .with_context(|| format!("opening collection {}", collection.display()))?;
+            let summary = if full {
+                anyhow::ensure!(
+                    deck.is_none(),
+                    "--full exports everything; leave out --deck"
+                );
+                nexti_import::export_full(col.store(), col.media_dir(), &out)?
+            } else {
+                let deck = deck
+                    .map(|d| col.deck_by_name(&d).map(|d| d.id))
+                    .transpose()?;
+                let opts = nexti_import::ExportOptions {
+                    deck,
+                    scheduling: !no_scheduling,
+                    media: !no_media,
+                };
+                nexti_import::export_apkg(col.store(), col.media_dir(), &out, &opts)?
+            };
+            println!(
+                "Wrote {}: {} notes, {} cards, {} reviews, {} media files.",
+                out.display(),
+                summary.notes,
+                summary.cards,
+                summary.reviews,
+                summary.media
+            );
+            if !summary.missing_media.is_empty() {
+                eprintln!(
+                    "Missing from the media folder (left out): {}",
+                    summary.missing_media.join(", ")
+                );
+            }
+        }
         Command::Import {
             file,
             dry_run,

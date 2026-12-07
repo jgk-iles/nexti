@@ -509,3 +509,42 @@ async fn remote_mcp_with_a_token() {
             .any(|n| n["name"] == "Basic")
     );
 }
+
+#[tokio::test]
+async fn export_downloads() {
+    let (srv, mut admin) = server(1000);
+    let (_, all) = admin
+        .create_token("all", scopes(&[Scope::Read]), vec![])
+        .unwrap();
+    let (_, jp) = admin
+        .create_token("jp", scopes(&[Scope::Read]), vec!["Japanese".into()])
+        .unwrap();
+    let get = |uri: &str, t: &str| {
+        Request::builder()
+            .uri(uri.to_owned())
+            .header("authorization", format!("Bearer {t}"))
+            .body(Body::empty())
+            .unwrap()
+    };
+    for uri in [
+        "/v1/export",
+        "/v1/export?format=full",
+        "/v1/export?deck=Japanese&scheduling=false",
+    ] {
+        let res = srv.router.clone().oneshot(get(uri, &all)).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK, "{uri}");
+        assert_eq!(res.headers()["content-type"], "application/zip");
+        let bytes = to_bytes(res.into_body(), 1 << 26).await.unwrap();
+        assert_eq!(&bytes[..2], b"PK", "{uri}");
+    }
+    // Deck-limited tokens: only their decks, never the full export.
+    for (uri, want) in [
+        ("/v1/export", StatusCode::FORBIDDEN),
+        ("/v1/export?format=full", StatusCode::FORBIDDEN),
+        ("/v1/export?deck=Science", StatusCode::FORBIDDEN),
+        ("/v1/export?deck=Japanese", StatusCode::OK),
+    ] {
+        let res = srv.router.clone().oneshot(get(uri, &jp)).await.unwrap();
+        assert_eq!(res.status(), want, "{uri}");
+    }
+}

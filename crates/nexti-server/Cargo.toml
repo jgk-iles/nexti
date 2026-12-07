@@ -12,6 +12,8 @@ repository.workspace = true
 nexti-core.workspace = true
 nexti-store.workspace = true
 nexti-mcp.workspace = true
+nexti-import.workspace = true
+tempfile.workspace = true
 anyhow.workspace = true
 axum.workspace = true
 serde.workspace = true
@@ -24,8 +26,6 @@ utoipa.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-nexti-import.workspace = true
-tempfile.workspace = true
 tower.workspace = true
 
 [[bin]]

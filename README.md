@@ -65,6 +65,10 @@ Tools: `list_decks`, `list_note_types`, `search_notes`, `search_syntax`, `stats`
 
 For clients that speak Streamable HTTP, `nexti mcp --http 127.0.0.1:7879` serves the same tools at `http://127.0.0.1:7879/mcp` (loopback only, since it has no authentication). On a server, `nexti-server` serves them at `/mcp` for any client with an API token (see below); the token's scopes and deck limits apply.
 
+## Export
+
+`nexti export deck.apkg` writes an Anki package of the whole collection (or one deck with `--deck`, and without due dates or history with `--no-scheduling`, for sharing). Notes keep their Anki ids and guids, so importing into the Anki collection they came from updates them rather than adding copies. `nexti export --full backup.zip` writes Nexti's open format: `collection.json` with everything (decks, presets, note types, notes, cards, reviews, the change log), `collection.sqlite` and the media. Both are in the app (press **E** on the deck list) and at `GET /v1/export`.
+
 ## REST API
 
 `nexti-server <collection>` serves the API on `127.0.0.1:7878` (change with `NEXTI_ADDR`). Every `/v1` call needs a token:
