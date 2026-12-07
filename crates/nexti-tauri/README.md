@@ -23,6 +23,32 @@ made in one show up in the other within a couple of seconds.
 - **Pairing chat**: agent replies are rendered from markdown in Rust
   (`pulldown-cmark`); raw HTML from the agent is shown as text.
 
+## Window chrome per desktop
+
+The sidebar and title bar take the look of the desktop the app runs on
+(`src/chrome.rs`, `ui/chrome.js`, `ui/chrome.css`); the screens keep Quiet
+focus, with the desktop's accent where it has one.
+
+- **KDE Plasma**: KWin's own title bar, sidebar colours from your colour
+  scheme (`~/.config/kdeglobals`), and a translucent, blurred sidebar. Blur
+  uses `ext-background-effect-v1` (KWin 6.7+), else KDE's older blur protocol
+  on Wayland, else `_KDE_NET_WM_BLUR_BEHIND_REGION` on X11. On NVIDIA's
+  proprietary driver WebKitGTK leaves transparent windows blank, so the
+  sidebar stays solid there unless `NEXTI_SIDEBAR=blur`.
+- **GNOME**: a libadwaita-style header bar across sidebar and content, with
+  window buttons where your button layout puts them. GTK keeps the shadow,
+  rounded corners and resize borders. The sidebar stays solid, as in GNOME's
+  own apps.
+- **macOS**: an overlay title bar with the traffic lights in the sidebar,
+  over the system's sidebar vibrancy.
+- **Windows 11**: Mica behind the sidebar and title bar, Windows caption
+  buttons, content on a raised layer.
+
+On Linux, dark mode and the accent colour come from the XDG settings portal
+and follow it live. `NEXTI_CHROME=gnome|kde|macos|windows|plain` forces a
+style (on another OS it is drawn by the page alone, for a preview) and
+`NEXTI_SIDEBAR=blur|solid` the sidebar.
+
 ## Run it
 
 Install the system packages first. Linux needs WebKitGTK 4.1 and GTK 3:

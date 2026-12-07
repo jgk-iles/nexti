@@ -4590,6 +4590,8 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "directories",
+ "gdkwayland-sys",
+ "gtk",
  "nexti-acp",
  "nexti-core",
  "nexti-import",
@@ -4603,6 +4605,9 @@ dependencies = [
  "tauri-plugin-dialog",
  "time",
  "uuid",
+ "wayland-client",
+ "wayland-protocols",
+ "wayland-protocols-plasma",
 ]
 
 [[package]]

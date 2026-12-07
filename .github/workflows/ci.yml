@@ -31,6 +31,15 @@ jobs:
       - run: cargo check -p nexti-desktop
       - run: cargo check -p nexti-tauri
 
+  tauri-windows:
+    name: tauri spike (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check -p nexti-tauri
+
   tauri-linux:
     name: tauri spike (Linux)
     runs-on: ubuntu-latest

@@ -23,9 +23,19 @@ serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
 time = { workspace = true, features = ["local-offset"] }
-tauri = { version = "2.13", features = [] }
+tauri = { version = "2.13", features = ["macos-private-api"] }
 tauri-plugin-dialog = "2.9"
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+
+# Desktop integration on Linux: the settings portal and GTK's window (for the
+# GNOME header bar), and blur on KWin over GTK's own Wayland connection. All
+# of these are already in the tree through Tauri and GPUI.
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19"
+gdkwayland-sys = "0.19"
+wayland-client = { version = "0.31", features = ["system"] }
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+wayland-protocols-plasma = { version = "0.3", features = ["client"] }
 
 [[bin]]
 name = "nexti-tauri"
