@@ -40,9 +40,9 @@ pub struct NextiMcp {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct SearchArgs {
-    /// Space-separated terms that must all match: `deck:Name` (includes
-    /// subdecks), `tag:name`, `note:Type`, or plain text matched against
-    /// field contents (case-insensitive). Empty lists everything.
+    /// Anki search syntax, e.g. `deck:Spanish tag:verbs -is:suspended`,
+    /// `front:*perro*`, `is:due`, `prop:lapses>3`, `rated:7:1`, `a or b`,
+    /// `-(x y)`. Empty lists everything. See the search_syntax tool.
     #[serde(default)]
     pub query: String,
     /// At most this many notes (default 50).
@@ -205,6 +205,11 @@ impl NextiMcp {
             &col.search_notes(&a.query, a.limit.unwrap_or(50))
                 .map_err(err)?,
         )
+    }
+
+    #[tool(description = "The full search syntax accepted by search_notes.")]
+    async fn search_syntax(&self) -> String {
+        nexti_core::search::SYNTAX_HELP.to_owned()
     }
 
     #[tool(description = "Get one note by id.")]
