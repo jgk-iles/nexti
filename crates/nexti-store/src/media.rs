@@ -65,7 +65,13 @@ fn clean_media_name(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or("");
     let cleaned: String = base
         .chars()
-        .map(|c| if c.is_control() || ":*?\"<>|".contains(c) { '_' } else { c })
+        .map(|c| {
+            if c.is_control() || ":*?\"<>|".contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
         .collect();
     let cleaned = cleaned.trim().trim_start_matches('.');
     if cleaned.is_empty() {
@@ -92,7 +98,10 @@ mod tests {
         assert_eq!(col.add_media("heart.png", b"one").unwrap(), "heart.png");
         assert_eq!(col.add_media("heart.png", b"one").unwrap(), "heart.png");
         let other = col.add_media("heart.png", b"two").unwrap();
-        assert!(other.starts_with("heart-") && other.ends_with(".png"), "{other}");
+        assert!(
+            other.starts_with("heart-") && other.ends_with(".png"),
+            "{other}"
+        );
         assert_eq!(std::fs::read(col.media_dir().join(&other)).unwrap(), b"two");
     }
 
@@ -103,7 +112,12 @@ mod tests {
         let mut col = Collection::open(&dir.join("c.nexti")).unwrap();
         assert!(col.occlusion_note_type().unwrap().is_none());
         let now = OffsetDateTime::now_utc();
-        assert_eq!(col.add_occlusion_note_type(Actor::User, now).unwrap().status, "applied");
+        assert_eq!(
+            col.add_occlusion_note_type(Actor::User, now)
+                .unwrap()
+                .status,
+            "applied"
+        );
         assert!(col.occlusion_note_type().unwrap().is_some());
         assert!(col.add_occlusion_note_type(Actor::User, now).is_err());
     }
