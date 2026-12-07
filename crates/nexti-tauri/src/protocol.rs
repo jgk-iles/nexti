@@ -32,6 +32,7 @@ body{padding:32px 40px;box-sizing:border-box}
 body.card.nightMode{background-color:var(--nx-surface);color:var(--nx-text)}
 .replay-button{border:none;background:var(--nx-raised,#e9eef7);color:var(--nx-text,black);border-radius:50%;width:36px;height:36px;cursor:pointer;font-size:14px;vertical-align:middle}
 #typeans{font-size:18px;padding:4px 8px}
+.nightMode input#typeans{background:var(--nx-base);color:var(--nx-text);border:1px solid var(--nx-line);border-radius:6px}
 video.nx-video{max-width:100%;border-radius:10px}
 </style>
 <style id="nt-css"></style>
@@ -45,6 +46,8 @@ body.nx-default code,body.nx-default pre{font-family:"JetBrains Mono",ui-monospa
 body.nx-default pre{padding:12px 16px;text-align:left}
 body.nx-default img{max-width:100%;border-radius:10px}
 body.nx-default ruby rt{font-size:.5em;color:var(--nx-muted)}
+body.nx-default input#typeans{font:inherit;font-size:.75em;width:min(16em,90%);box-sizing:border-box;padding:10px 16px;text-align:center;background:var(--nx-base);color:var(--nx-text);border:1px solid var(--nx-line);border-radius:12px;outline:none;transition:border-color 120ms}
+body.nx-default input#typeans:focus{border-color:var(--nx-accent)}
 </style>
 <style id="nx-theme"></style>
 </head><body class="card"><div id="qa"></div>
@@ -129,6 +132,8 @@ body.nx-default ruby rt{font-size:.5em;color:var(--nx-muted)}
     const cls = 'card card' + m.ord + (m.dark ? ' nightMode night_mode' : '') + (m.nexti ? ' nx-default' : '');
     if (document.body.className !== cls) document.body.className = cls;
     window.scrollTo(0, 0);
+    const box = qa.querySelector('input#typeans');
+    if (box) box.focus();
     side = { answer: !!m.answer, replayQuestion: m.replayQuestion !== false };
     if (m.autoplay !== false) autoplay(qa, false);
     else stopMedia();
@@ -150,6 +155,13 @@ body.nx-default ruby rt{font-size:.5em;color:var(--nx-muted)}
       if (e.key !== 'Enter' && e.key !== 'Escape') return;
     }
     window.parent.postMessage({ type: 'key', key: e.key, ctrl: e.ctrlKey || e.metaKey }, '*');
+  });
+  // A {{type:…}} answer box: report what is typed, so the app can mark it
+  // when the answer is revealed.
+  document.addEventListener('input', (e) => {
+    if (e.target && e.target.id === 'typeans') {
+      window.parent.postMessage({ type: 'typed', value: e.target.value }, '*');
+    }
   });
   window.parent.postMessage({ type: 'ready' }, '*');
 })();

@@ -46,7 +46,7 @@ collection directly: they create a proposal the user reviews and accepts in Next
 they turned on Auto mode for you. Tell the user when proposals are waiting. Cloze notes use \
 {{c1::answer}} or {{c1::answer::hint}}; math is \\(inline\\) or \\[display\\] LaTeX. \
 To quiz the user: review_next shows a card's question; let the user answer; review_reveal shows the back; \
-judge their answer, suggest a rating (1 Again, 2 Hard, 3 Good, 4 Easy) and record it with review_answer once they agree. \
+(pass their answer as typed to have type-in cards marked for you) judge their answer, suggest a rating (1 Again, 2 Hard, 3 Good, 4 Easy) and record it with review_answer once they agree. \
 FSRS schedules the card. \
 When the user is writing a note in Nexti's Add screen, work on that note with them: read it \
 with get_editor_note and propose changes with suggest_editor_edit (they appear on the fields \
@@ -115,6 +115,25 @@ pub struct SearchArgs {
 pub struct NoteIdArgs {
     /// The note's id, from search_notes.
     pub id: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct RevealArgs {
+    /// A card id (from review_next).
+    pub card_id: String,
+    /// What the user answered, if the card asks for a typed answer (or you
+    /// want it marked). Nexti marks it as its study screen does.
+    #[serde(default)]
+    pub typed: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct MarkTypedArgs {
+    /// The expected answer. May list alternatives ("a; b"), optional words
+    /// ("(yo) hablo") and word choices ("él/ella").
+    pub expected: String,
+    /// What the learner typed.
+    pub typed: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -834,11 +853,11 @@ impl NextiMcp {
     }
 
     #[tool(
-        description = "Show the back of a card from review_next, after the user has answered. Compare their answer with it and suggest a rating."
+        description = "Show the back of a card from review_next, after the user has answered. Pass what they answered as typed to have Nexti mark it (case, punctuation and spacing never count; accent slips and small typos pass with a note, per the user's settings); the result then has verdict, accepted and suggested_rating (3 Good or 1 Again). Otherwise compare their answer yourself and suggest a rating."
     )]
     async fn review_reveal(
         &self,
-        Parameters(a): Parameters<CardIdArgs>,
+        Parameters(a): Parameters<RevealArgs>,
         ctx: RequestContext<RoleServer>,
     ) -> Result<String, String> {
         let (shared, who) = self.session(&ctx)?;
@@ -847,11 +866,47 @@ impl NextiMcp {
         who.need(Scope::Review)?;
         let id = visible_card(col, &who, &a.card_id)?;
         let r = col.render(id).map_err(err)?;
-        json(&serde_json::json!({
+        // Only cards with a {{type:…}} box are marked: their expected
+        // answer is known exactly.
+        let opts = col.typing_options().map_err(err)?;
+        let (answer, grade) = r.answer_with_typed(a.typed.as_deref().unwrap_or(""), opts);
+        let mut out = serde_json::json!({
             "card_id": a.card_id,
-            "answer": text(&r.answer),
-            "answer_html": r.answer,
-        }))
+            "answer": text(&answer),
+            "answer_html": answer,
+        });
+        if let Some(g) = grade {
+            out["verdict"] = serde_json::json!(g.verdict);
+            out["accepted"] = serde_json::json!(g.accepted);
+            out["suggested_rating"] = serde_json::json!(g.suggested_rating as u8);
+            out["closest_answer"] = serde_json::json!(g.closest);
+        }
+        json(&out)
+    }
+
+    #[tool(
+        description = "Mark a typed answer against an expected answer the way Nexti's study screen does, using the user's typing settings. Returns verdict (correct, accent, typo, wrong), accepted, suggested_rating (3 Good or 1 Again; the user still chooses) and feedback_html. Nothing is saved."
+    )]
+    async fn mark_typed_answer(
+        &self,
+        Parameters(a): Parameters<MarkTypedArgs>,
+        ctx: RequestContext<RoleServer>,
+    ) -> Result<String, String> {
+        let (shared, _who) = self.session(&ctx)?;
+        let guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+        let opts = guard.typing_options().map_err(err)?;
+        match nexti_core::typing::grade(&a.expected, &a.typed, opts) {
+            Some(g) => json(&serde_json::json!({
+                "verdict": g.verdict,
+                "accepted": g.accepted,
+                "suggested_rating": g.suggested_rating as u8,
+                "closest_answer": g.closest,
+                "accent_slips": g.accent_slips,
+                "edits": g.edits,
+                "feedback_html": g.feedback_html,
+            })),
+            None => Err("nothing was typed".into()),
+        }
     }
 
     #[tool(

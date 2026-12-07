@@ -157,6 +157,7 @@ fn mcp_agent_proposes_and_user_accepts() {
         "review_next",
         "review_reveal",
         "review_answer",
+        "mark_typed_answer",
     ] {
         assert!(names.contains(&t), "{names:?}");
     }

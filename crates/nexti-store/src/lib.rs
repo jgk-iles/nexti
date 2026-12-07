@@ -897,6 +897,26 @@ mod tests {
     }
 
     #[test]
+    fn typing_options_default_and_persist() {
+        use nexti_core::typing::{AccentRule, TypingMode, TypingOptions};
+        let dir = tempfile_dir();
+        let path = dir.join("c.nexti");
+        {
+            let mut col = crate::Collection::open(&path).unwrap();
+            assert_eq!(col.typing_options().unwrap(), TypingOptions::default());
+            let strict = TypingOptions {
+                mode: TypingMode::Forgiving,
+                accents: AccentRule::Strict,
+            };
+            col.set_typing_options(strict).unwrap();
+        }
+        let col = crate::Collection::open(&path).unwrap();
+        assert_eq!(col.typing_options().unwrap().accents, AccentRule::Strict);
+        drop(col);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn media_dir_sits_beside_collection() {
         assert_eq!(
             media_dir_for(Path::new("/data/me/collection.nexti")),

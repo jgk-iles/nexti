@@ -196,7 +196,8 @@ body.studying #hints { padding: 12px 24px; }
 .rate .lbl { font-size: 15px; font-weight: 600; }
 .rate.r1 .lbl { color: var(--again); } .rate.r2 .lbl { color: var(--hard); }
 .rate.r3 .lbl { color: var(--good); } .rate.r4 .lbl { color: var(--easy); }
-.rate.r3 { border-color: var(--good); background: var(--good-soft); }
+.rate.pick { border-color: var(--good); background: var(--good-soft); }
+.rate.r1.pick { border-color: var(--again); background: color-mix(in srgb, var(--again) 12%, var(--surface)); }
 .reveal { width: 624px; height: 56px; border-radius: 12px; font-size: 15px; justify-content: center; }
 .finished { display: flex; flex-direction: column; align-items: center; gap: 10px; color: var(--muted); }
 .finished h2 { margin: 0; color: var(--text); font-size: 24px; }
