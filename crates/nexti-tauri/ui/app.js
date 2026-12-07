@@ -314,7 +314,27 @@ function sendCard() {
     nexti: s.card.nexti_style,
     dark: isDark(),
     vars: cardVars(),
+    answer: s.shown,
+    autoplay: s.card.autoplay && !audioMuted(),
+    replayQuestion: s.card.replay_question,
   }, '*');
+}
+
+// Audio: the deck's options decide autoplay; the speaker button mutes it for
+// this app (a local preference, not collection data).
+const audioMuted = () => localStorage.getItem('nexti.muteAutoplay') === '1';
+const hasMedia = (c) => /data-sound=|data-tts-text=|class="nx-video"/.test(c.question + c.answer);
+
+function replay() {
+  frame?.contentWindow?.postMessage({ type: 'replay' }, '*');
+}
+
+function toggleMute() {
+  const muted = !audioMuted();
+  localStorage.setItem('nexti.muteAutoplay', muted ? '1' : '0');
+  if (muted) frame?.contentWindow?.postMessage({ type: 'stop' }, '*');
+  notify(muted ? 'Audio will not play automatically' : 'Audio plays automatically');
+  renderStudy();
 }
 
 async function openDeck(id) {
@@ -407,6 +427,11 @@ function renderStudy() {
     h('div', { class: 'grow' }),
     c ? h('div', { class: 'counts' },
       h('span', { class: 'new' }, c.new), h('span', { class: 'learning' }, c.learning), h('span', { class: 'due' }, c.review)) : '',
+    c && hasMedia(c) ? h('button', { class: 'ghost', onclick: replay, title: 'Replay audio' }, 'Replay', kbd('R')) : '',
+    c && hasMedia(c) ? h('button', {
+      class: 'ghost', onclick: toggleMute,
+      title: audioMuted() ? 'Audio is muted: click to play it automatically' : 'Click to stop playing audio automatically',
+    }, audioMuted() ? 'Autoplay off' : 'Autoplay on') : '',
     h('button', { class: 'ghost', onclick: undo }, 'Undo', kbd('U')),
   );
   const left = c ? c.new + c.learning + c.review : 0;
@@ -770,6 +795,7 @@ function handleKey(e) {
     else if (key === ' ' || key === 'Enter') { e.preventDefault(); s?.shown ? rate(3) : reveal(); }
     else if (['1', '2', '3', '4'].includes(key)) rate(Number(key));
     else if (key === 'u') undo();
+    else if (key === 'r' || key === 'R') { e.preventDefault(); replay(); }
     return;
   }
   if (key === 'Escape' && state.screen !== 'decks') { go('decks'); return; }

@@ -45,12 +45,13 @@ Anki's stock types are all ordinary templates, so any deck that uses them, or a 
 | `[$]…[/$]`, `[$$]…[/$$]` | ✅ | Converted to MathML; if that fails, the image Anki generated is used. |
 | `[latex]…[/latex]` | 🟡 | Uses the image Anki generated and shipped in the package (same file name). Nexti does not run LaTeX itself. |
 | Card JavaScript | ✅ | Runs in a sandboxed frame with no network access. |
-| "Don't play audio automatically" deck option, replay key | ❌ | Next step for the study screen. |
+| "Don't play audio automatically" and "Skip question when replaying answer" deck options | ✅ | Imported from Anki. The study screen also has an app-wide Autoplay on/off switch. |
+| Replay audio | ✅ | `R` in the study screen. |
 
 ## Known gaps and follow-ups
 
 - Typed-answer marking: owned by the typed-answer redesign.
 - Creating and editing image occlusion notes (drawing masks): part of the note editor work (M3.3).
 - Image occlusion masks stored in pixels rather than fractions of the image (possible in very early 23.10 builds) are not handled.
-- Autoplay setting and a replay shortcut in the study screen.
+- Editing deck options (including the audio ones) in Nexti.
 - `.apkg` export (M8.1) should write these notes back unchanged.
