@@ -450,24 +450,31 @@ fn run(cli: Cli) -> Result<()> {
                     let r = nexti_sync::sync(&col)?;
                     print_sync(&r);
                 }
-                Some(SyncAction::Status) => match col.lock().unwrap().sync_target()? {
-                    None => println!("Not connected. Use `nexti sync connect <server>`."),
-                    Some(t) => {
-                        let pending = col.lock().unwrap().sync_pending()?.len();
-                        println!("Server: {}", t.server);
-                        match t.last_sync_ms.and_then(|ms| {
-                            time::OffsetDateTime::from_unix_timestamp_nanos(ms as i128 * 1_000_000)
+                Some(SyncAction::Status) => {
+                    // Bind first: a guard in the match scrutinee would stay
+                    // locked through the arms and deadlock below.
+                    let target = col.lock().unwrap().sync_target()?;
+                    match target {
+                        None => println!("Not connected. Use `nexti sync connect <server>`."),
+                        Some(t) => {
+                            let pending = col.lock().unwrap().sync_pending()?.len();
+                            println!("Server: {}", t.server);
+                            match t.last_sync_ms.and_then(|ms| {
+                                time::OffsetDateTime::from_unix_timestamp_nanos(
+                                    ms as i128 * 1_000_000,
+                                )
                                 .ok()
-                        }) {
-                            Some(at) => println!(
-                                "Last sync: {}",
-                                at.format(&time::format_description::well_known::Rfc3339)?
-                            ),
-                            None => println!("Last sync: never"),
+                            }) {
+                                Some(at) => println!(
+                                    "Last sync: {}",
+                                    at.format(&time::format_description::well_known::Rfc3339)?
+                                ),
+                                None => println!("Last sync: never"),
+                            }
+                            println!("Changes waiting to go up: {pending}");
                         }
-                        println!("Changes waiting to go up: {pending}");
                     }
-                },
+                }
                 Some(SyncAction::Disconnect) => {
                     col.lock().unwrap().sync_disconnect()?;
                     println!("Disconnected. The collection stays as it is.");
