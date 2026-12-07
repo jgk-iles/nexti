@@ -91,6 +91,7 @@ fn main() -> Result<()> {
             commands::decide,
             commands::decide_items,
             commands::import,
+            commands::export,
             commands::data_version,
             pair::pair_agents,
             pair::pair_state,

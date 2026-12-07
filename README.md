@@ -65,6 +65,10 @@ Tools: `list_decks`, `list_note_types`, `search_notes`, `search_syntax`, `stats`
 
 For clients that speak Streamable HTTP, `nexti mcp --http 127.0.0.1:7879` serves the same tools at `http://127.0.0.1:7879/mcp` (loopback only, since it has no authentication). On a server, `nexti-server` serves them at `/mcp` for any client with an API token (see below); the token's scopes and deck limits apply.
 
+## Export
+
+`nexti export deck.apkg` writes an Anki package of the whole collection (or one deck with `--deck`, and without due dates or history with `--no-scheduling`, for sharing). Notes keep their Anki ids and guids, so importing into the Anki collection they came from updates them rather than adding copies. `nexti export --full backup.zip` writes Nexti's open format: `collection.json` with everything (decks, presets, note types, notes, cards, reviews, the change log), `collection.sqlite` and the media. Both are in the app (press **E** on the deck list) and at `GET /v1/export`.
+
 ## REST API
 
 `nexti-server <collection>` serves the API on `127.0.0.1:7878` (change with `NEXTI_ADDR`). Every `/v1` call needs a token:
@@ -75,6 +79,12 @@ curl -H "Authorization: Bearer nxt_…" localhost:7878/v1/decks
 ```
 
 Scopes are `read`, `add`, `edit` and `review`; `--decks` limits a token to some decks and their subdecks. A token's writes arrive as proposals unless you pass `--auto` (or tick "Apply its changes without review" under API tokens in the app). Requests are limited per token (`NEXTI_RATE_LIMIT`, default 300 a minute). The OpenAPI spec is at `/v1/openapi.json`.
+
+## Running a server for several people
+
+`nexti-server --data /srv/nexti` keeps an account list and one collection per person under that folder. Add people with `nexti-server --data /srv/nexti user add joe` (the password comes from `NEXTI_PASSWORD` or stdin). Without `--data`, the server serves one collection and `NEXTI_PASSWORD` is its sign-in password.
+
+People and apps can sign in for a token with `POST /v1/auth/login`. Agents that support MCP sign-in (Claude, for example) only need the server's address: point them at `https://your-server/mcp` and they open a Nexti sign-in page, where you choose what the agent may do. Each sign-in creates an ordinary API token named after the agent, so you can see and revoke it under API tokens. Set `NEXTI_PUBLIC_URL` when the server sits behind a proxy.
 
 ## History and undo
 

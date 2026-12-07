@@ -26,7 +26,7 @@ impl RateLimit {
     }
 
     /// Count a request; on refusal, the seconds until the window resets.
-    fn hit(&self, key: &str) -> Result<(), u64> {
+    pub(crate) fn hit(&self, key: &str) -> Result<(), u64> {
         let now = Instant::now();
         let mut w = self.windows.lock().unwrap();
         let entry = w.entry(key.to_owned()).or_insert((now, 0));
@@ -42,8 +42,15 @@ impl RateLimit {
     }
 }
 
-/// The token a request was made with.
-pub struct Auth(pub TokenInfo);
+/// The token a request was made with, and its collection.
+pub struct Auth(pub TokenInfo, pub crate::accounts::Shared);
+
+impl Auth {
+    /// The collection this token belongs to.
+    pub fn col(&self) -> &crate::accounts::Shared {
+        &self.1
+    }
+}
 
 impl Auth {
     pub fn need(&self, scope: Scope) -> Result<(), ApiError> {
@@ -71,15 +78,13 @@ impl FromRequestParts<AppState> for Auth {
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.strip_prefix("Bearer "))
             .ok_or_else(|| ApiError::unauthorized("send Authorization: Bearer <token>"))?;
-        let token = state
-            .col
-            .lock()
-            .unwrap()
-            .verify_token(secret.trim())
+        let (col, token) = state
+            .accounts
+            .resolve(secret.trim())
             .map_err(ApiError::internal)?
             .ok_or_else(|| ApiError::unauthorized("unknown or revoked token"))?;
         state.limit.hit(&token.id).map_err(ApiError::rate_limited)?;
-        Ok(Auth(token))
+        Ok(Auth(token, col))
     }
 }
 
@@ -95,10 +100,17 @@ pub async fn require_token(
     if let Err(e) = Auth::from_request_parts(&mut parts, &state).await {
         let mut r = e.into_response();
         if r.status() == axum::http::StatusCode::UNAUTHORIZED {
-            r.headers_mut().insert(
-                axum::http::header::WWW_AUTHENTICATE,
-                axum::http::HeaderValue::from_static("Bearer realm=\"nexti\""),
+            // Points MCP clients at the OAuth metadata so they can sign in.
+            let meta = format!(
+                "{}/.well-known/oauth-protected-resource",
+                crate::oauth::base_url(&parts.headers)
             );
+            if let Ok(v) = axum::http::HeaderValue::from_str(&format!(
+                "Bearer realm=\"nexti\", resource_metadata=\"{meta}\""
+            )) {
+                r.headers_mut()
+                    .insert(axum::http::header::WWW_AUTHENTICATE, v);
+            }
         }
         return r;
     }

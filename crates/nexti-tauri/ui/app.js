@@ -214,7 +214,7 @@ function render() {
 
 function renderHints() {
   const hints = {
-    decks: [['J K', 'move'], ['← →', 'fold'], ['Enter', 'study'], ['P', 'proposals'], ['C', 'pair'], ['Y', 'history'], ['I', 'import']],
+    decks: [['J K', 'move'], ['← →', 'fold'], ['Enter', 'study'], ['P', 'proposals'], ['C', 'pair'], ['Y', 'history'], ['I', 'import'], ['E', 'export']],
     proposals: [['J K', 'move'], ['Enter', 'accept'], ['X', 'reject'], ['Space', 'flip'], ['A', 'accept all'], ['Esc', 'back']],
     history: [['J K', 'move'], ['Z', 'undo'], ['Esc', 'back']],
     tokens: [['Esc', 'back']],
@@ -239,6 +239,7 @@ function renderDecks() {
   const toolbar = h('div', { class: 'toolbar' },
     h('div', { class: 'title' }, 'Decks'),
     h('div', { class: 'grow' }),
+    h('button', { class: 'btn', onclick: exportPackage }, 'Export', kbd('E')),
     h('button', { class: 'btn', onclick: importPackage }, 'Import', kbd('I')),
   );
   if (!state.decks.length) {
@@ -778,6 +779,11 @@ async function importPackage() {
   }
 }
 
+async function exportPackage() {
+  const line = await call('export');
+  if (line) notify(line);
+}
+
 // ---------- history ----------
 async function loadHistory() {
   state.history = await call('history', { limit: 200 });
@@ -908,6 +914,7 @@ function handleKey(e) {
   if (key === 'p') { go('proposals'); return; }
   if (key === 'c') { go('pair'); return; }
   if (key === 'i') { importPackage(); return; }
+  if (key === 'e' && state.screen === 'decks') { exportPackage(); return; }
   if (key === 'y' && state.screen !== 'history') { go('history'); return; }
   if (state.screen === 'history') {
     const sel = state.history[state.historyPos];
