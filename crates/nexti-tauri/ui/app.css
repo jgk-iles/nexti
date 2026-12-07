@@ -201,12 +201,51 @@ body.studying #hints { padding: 12px 24px; }
 .finished { display: flex; flex-direction: column; align-items: center; gap: 10px; color: var(--muted); }
 .finished h2 { margin: 0; color: var(--text); font-size: 24px; }
 
-/* Proposals */
-.proposals { display: flex; flex-direction: column; gap: 12px; padding-bottom: 16px; }
-.proposal { padding: 18px 20px; border-radius: 14px; background: var(--surface); display: flex; flex-direction: column; gap: 10px; }
-.proposal .meta { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--muted); }
+/* Proposals: list of changes on the left, the selected one in full on the right */
+#screen-proposals { overflow: hidden; gap: 18px; }
+.toolbar .heading { display: flex; flex-direction: column; gap: 4px; }
+.toolbar .sub { font-size: 13px; color: var(--muted); }
+.review { flex: 1; min-height: 0; display: flex; gap: 20px; padding-bottom: 16px; }
+.proposals { flex: 1; min-width: 0; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; gap: 14px; }
+.proposal { flex: none; border-radius: 14px; background: var(--surface); display: flex; flex-direction: column; }
+.proposal .meta { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--subtle); padding: 10px 14px 10px 8px; border-bottom: 1px solid var(--line); }
+.proposal.folded .meta { border-bottom: 0; }
 .proposal .meta b { color: var(--text); font-weight: 600; }
-.proposal ul { margin: 0; padding-left: 18px; color: var(--card-text); font-size: 14px; display: flex; flex-direction: column; gap: 4px; user-select: text; -webkit-user-select: text; }
+.proposal .fold { width: 24px; height: 24px; border: 0; background: none; padding: 0; color: var(--subtle); border-radius: 6px; display: grid; place-items: center; }
+.proposal .fold:hover { background: var(--raised); color: var(--text); }
+.proposal .fold svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; }
+.avatar { width: 22px; height: 22px; border-radius: 6px; background: var(--accent-soft); color: var(--accent-text); font-size: 11px; font-weight: 700; display: grid; place-items: center; }
+.items { display: flex; flex-direction: column; gap: 2px; padding: 6px; }
+.item { display: flex; align-items: center; gap: 12px; padding: 9px 10px; border-radius: 10px; cursor: default; }
+.item:hover { background: var(--raised); }
+.item.sel { background: var(--raised); box-shadow: inset 2px 0 0 var(--accent); }
+.item .kind { width: 72px; text-align: center; flex: none; }
+.badge.kind.update_note, .badge.kind.set_tags { background: rgba(244,176,108,.14); color: var(--hard); }
+.badge.kind.create_deck { background: var(--raised); color: var(--muted); }
+.item .what { flex: 1; min-width: 0; }
+.item .line { font-size: 14px; color: var(--card-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.item .deck, .detail .deck { font-size: 12px; color: var(--subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.decide { display: flex; gap: 6px; flex: none; }
+.icon-btn { width: 28px; height: 28px; border-radius: 7px; border: 1px solid var(--line); background: transparent; font-size: 13px; display: grid; place-items: center; padding: 0; }
+.icon-btn.reject { color: var(--again); } .icon-btn.accept { color: var(--good); }
+.icon-btn:hover { background: var(--surface); border-color: currentColor; }
+.detail { width: clamp(320px, 38%, 460px); flex: none; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
+.detail-head { display: flex; align-items: center; gap: 10px; }
+.detail-head > div:first-child { min-width: 0; }
+.kind-line { font-size: 14px; font-weight: 600; }
+.preview { display: flex; flex-direction: column; gap: 8px; flex: none; }
+.preview .card-frame { width: 100%; height: 240px; border-radius: 14px; }
+.sides { display: flex; align-items: center; gap: 4px; font-size: 12px; }
+.sides button { height: 26px; padding: 0 10px; border-radius: 7px; border: 0; background: none; color: var(--muted); font: inherit; }
+.sides button.on { background: var(--raised); color: var(--text); font-weight: 500; }
+.sides .hint { margin-left: auto; color: var(--subtle); display: flex; gap: 6px; align-items: center; }
+.fields { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 16px; border-radius: 14px; background: var(--surface); display: flex; flex-direction: column; gap: 10px; user-select: text; -webkit-user-select: text; }
+.field { display: flex; gap: 12px; font-size: 14px; }
+.field .name { width: 84px; flex: none; font-size: 12px; color: var(--subtle); padding-top: 2px; overflow: hidden; text-overflow: ellipsis; }
+.field .value { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; color: var(--card-text); overflow-wrap: anywhere; }
+.field .old { color: var(--again); text-decoration: line-through; opacity: .85; }
+.field .new { color: var(--good); }
+.field .tags { color: var(--muted); }
 
 /* Pairing chat */
 .screen.pair { gap: 16px; }
@@ -248,3 +287,7 @@ body.studying #hints { padding: 12px 24px; }
 .intro { max-width: 560px; color: var(--muted); margin: 0; }
 
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.proposal .meta > *, .proposal .meta .btn { white-space: nowrap; flex: none; }
+.proposal .meta > span:not(.avatar) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.proposal .meta > .grow { flex: 1 1 0; }
+.proposal .meta .btn { height: 30px; padding: 0 12px; font-size: 13px; }

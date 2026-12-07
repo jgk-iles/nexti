@@ -79,7 +79,7 @@ function fieldHtml(el) {
   return html;
 }
 
-function plainText(html) {
+function edPlainText(html) {
   return new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html').body.textContent.trim();
 }
 
@@ -191,8 +191,8 @@ function suggestionFor(name) {
 }
 
 function suggestionBox(name, current, proposed, s) {
-  const was = plainText(current);
-  const now = name === '#tags' ? proposed.join(' ') : plainText(proposed);
+  const was = edPlainText(current);
+  const now = name === '#tags' ? proposed.join(' ') : edPlainText(proposed);
   return h('div', { class: 'ed-suggest' },
     h('div', { class: 'ed-diff' },
       was ? h('div', { class: 'ed-was' }, was) : null,
@@ -332,13 +332,13 @@ function renderAdd(opts = {}) {
   b.panelToggle.replaceChildren(ed.panelOpen ? 'Hide agent' : 'Show agent', kbd('Ctrl J'));
   b.panel.hidden = !ed.panelOpen;
   renderAddPanel();
-  updatePreview();
+  edUpdatePreview();
 }
 
 // ---------- preview ----------
 let previewSeq = 0;
 
-async function updatePreview() {
+async function edUpdatePreview() {
   const b = ed.built;
   if (!b) return;
   const seq = ++previewSeq;
@@ -347,10 +347,10 @@ async function updatePreview() {
   ed.card = Math.min(ed.card, Math.max(0, cards.length - 1));
   b.cardTabs.replaceChildren(
     ...cards.map((c, i) => h('button', {
-      class: 'chip' + (i === ed.card ? ' on' : ''), onclick: () => { ed.card = i; updatePreview(); },
+      class: 'chip' + (i === ed.card ? ' on' : ''), onclick: () => { ed.card = i; edUpdatePreview(); },
     }, ed.view.cloze ? `c${i + 1}` : `Card ${i + 1}`)),
     cards.length ? h('button', {
-      class: 'chip', onclick: () => { ed.back = !ed.back; updatePreview(); },
+      class: 'chip', onclick: () => { ed.back = !ed.back; edUpdatePreview(); },
     }, ed.back ? 'Back' : 'Front') : '');
   b.previewNote.replaceChildren(
     cards.length
@@ -358,10 +358,10 @@ async function updatePreview() {
       : 'Fill in the fields to see the card.',
     '');
   ed.lastPreview = cards[ed.card] || null;
-  sendPreview();
+  edSendPreview();
 }
 
-function sendPreview() {
+function edSendPreview() {
   const b = ed.built;
   if (!b || !ed.frameReady) return;
   const c = ed.lastPreview;
@@ -374,7 +374,7 @@ function sendPreview() {
 
 window.addEventListener('message', (e) => {
   if (!ed.built || e.source !== ed.built.frame.contentWindow || !e.data) return;
-  if (e.data.type === 'ready') { ed.frameReady = true; sendPreview(); }
+  if (e.data.type === 'ready') { ed.frameReady = true; edSendPreview(); }
 });
 
 // ---------- agent panel ----------
@@ -508,7 +508,7 @@ function editorKey(e) {
     return true;
   }
   if (ctrl && e.shiftKey && (key === 'C' || key === 'c')) { e.preventDefault(); insertCloze(e.altKey); return true; }
-  if (ctrl && (key === 'p' || key === 'P')) { e.preventDefault(); ed.back = !ed.back; updatePreview(); return true; }
+  if (ctrl && (key === 'p' || key === 'P')) { e.preventDefault(); ed.back = !ed.back; edUpdatePreview(); return true; }
   const inPanel = e.target?.closest && e.target.closest('.ed-panel');
   if (inPanel) {
     if (key === 'Escape') {

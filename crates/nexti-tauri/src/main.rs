@@ -84,6 +84,7 @@ fn main() -> Result<()> {
             commands::answer,
             commands::undo,
             commands::decide,
+            commands::decide_items,
             commands::import,
             commands::data_version,
             editor::editor_choices,

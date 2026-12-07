@@ -168,7 +168,7 @@ fn mcp_agent_proposes_and_user_accepts() {
     // A bad call comes back as a tool error the agent can read.
     send(
         serde_json::json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{
-        "name":"add_notes","arguments":{"deck":"Nope","note_type":"Basic",
+        "name":"add_notes","arguments":{"deck":"Science::Physics","note_type":"Nope",
         "notes":[{"fields":{"Front":"x"}}]}}}),
     );
     let res = recv();

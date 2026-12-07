@@ -32,6 +32,7 @@ body{padding:32px 40px;box-sizing:border-box}
 body.card.nightMode{background-color:var(--nx-surface);color:var(--nx-text)}
 .replay-button{border:none;background:var(--nx-raised,#e9eef7);color:var(--nx-text,black);border-radius:50%;width:36px;height:36px;cursor:pointer;font-size:14px;vertical-align:middle}
 #typeans{font-size:18px;padding:4px 8px}
+video.nx-video{max-width:100%;border-radius:10px}
 </style>
 <style id="nt-css"></style>
 <style>
@@ -49,6 +50,47 @@ body.nx-default ruby rt{font-size:.5em;color:var(--nx-muted)}
 </head><body class="card"><div id="qa"></div>
 <script>
 (() => {
+  // Play a side's sounds, videos and speech in order when it appears, as
+  // Anki does. The core marks which ones are new on this side.
+  let playToken = 0;
+  let playing = null;
+  function stopMedia() {
+    playToken += 1;
+    if (playing && playing.pause) playing.pause();
+    playing = null;
+    if (window.speechSynthesis) speechSynthesis.cancel();
+  }
+  function autoplay(root) {
+    stopMedia();
+    const token = playToken;
+    const items = [...root.querySelectorAll('[data-autoplay="1"]')];
+    const next = (i) => {
+      if (token !== playToken || i >= items.length) return;
+      const el = items[i];
+      const done = () => next(i + 1);
+      if (el.tagName === 'VIDEO') {
+        playing = el;
+        el.onended = done;
+        el.play().catch(done);
+      } else if (el.dataset.sound) {
+        const a = new Audio(el.dataset.sound);
+        playing = a;
+        a.onended = done;
+        a.onerror = done;
+        a.play().catch(done);
+      } else if (el.dataset.ttsText && window.speechSynthesis) {
+        const u = new SpeechSynthesisUtterance(el.dataset.ttsText);
+        u.lang = el.dataset.ttsLang;
+        u.rate = +el.dataset.ttsSpeed || 1;
+        u.onend = done;
+        u.onerror = done;
+        speechSynthesis.speak(u);
+      } else {
+        done();
+      }
+    };
+    next(0);
+  }
   // Each update swaps only what changed, in one step: rewriting an unchanged
   // stylesheet makes WebKit restyle (and can re-fetch its fonts), and a
   // freshly inserted image paints blank until decoded, both of which show
@@ -86,11 +128,12 @@ body.nx-default ruby rt{font-size:.5em;color:var(--nx-muted)}
     const cls = 'card card' + m.ord + (m.dark ? ' nightMode night_mode' : '') + (m.nexti ? ' nx-default' : '');
     if (document.body.className !== cls) document.body.className = cls;
     window.scrollTo(0, 0);
+    autoplay(qa);
   }
   window.addEventListener('message', (e) => {
     if (e.source !== window.parent || !e.data || typeof e.data !== 'object') return;
     if (e.data.type === 'show') show(e.data);
-    if (e.data.type === 'clear') { seq++; qa.replaceChildren(); }
+    if (e.data.type === 'clear') { seq++; stopMedia(); qa.replaceChildren(); }
   });
   // Keys pressed inside the card go back to the app, so study keys work
   // wherever focus is (typing into a card's own input is left alone).

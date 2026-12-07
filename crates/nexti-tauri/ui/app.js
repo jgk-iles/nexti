@@ -10,6 +10,9 @@ const state = {
   screen: 'decks',
   decks: [],
   proposals: [],
+  reviewPos: 0, // selected change on the proposals screen
+  reviewBack: true, // preview shows the back of the card
+  foldedProposals: new Set(),
   dataVersion: 0,
   collapsed: new Set(),
   foldedOnce: false,
@@ -193,8 +196,9 @@ function render() {
     b.classList.toggle('active', b.dataset.screen === state.screen);
   }
   const pc = document.getElementById('proposal-count');
-  pc.hidden = state.proposals.length === 0;
-  pc.textContent = state.proposals.length;
+  const changes = reviewItems().length;
+  pc.hidden = changes === 0;
+  pc.textContent = changes;
   if (state.screen === 'decks') renderDecks();
   if (state.screen === 'proposals') renderProposals();
   if (state.screen === 'pair') renderPair();
@@ -206,7 +210,7 @@ function renderHints() {
   const hints = {
     decks: [['J K', 'move'], ['← →', 'fold'], ['Enter', 'study'], ['A', 'add'], ['P', 'proposals'], ['C', 'pair'], ['I', 'import']],
     add: [['Ctrl Enter', 'add'], ['Tab', 'accept suggestion'], ['Esc', 'dismiss / back']],
-    proposals: [['A', 'accept all'], ['Esc', 'back']],
+    proposals: [['J K', 'move'], ['Enter', 'accept'], ['X', 'reject'], ['Space', 'flip'], ['A', 'accept all'], ['Esc', 'back']],
     pair: [['Enter', 'send'], ['Shift Enter', 'new line'], ['Esc', 'stop / back']],
     study: [],
   }[state.screen];
@@ -239,13 +243,13 @@ function renderDecks() {
     return;
   }
   const minutes = Math.max(1, Math.round((sum.review * 8 + sum.learning * 10 + sum.new * 20) / 60));
-  const pending = state.proposals.length;
+  const pending = reviewItems().length;
   const today = h('section', { class: 'today' },
     h('div', { class: 'lede' },
       h('div', { class: 'label' }, 'Today'),
       h('div', { class: 'big' }, due ? `${due} cards · about ${minutes} min` : 'All done for today'),
       h('div', { class: 'sub' }, pending
-        ? `${pending} agent proposal${pending === 1 ? '' : 's'} waiting for review`
+        ? `${pending} proposed change${pending === 1 ? '' : 's'} waiting for review`
         : 'No agent proposals waiting'),
     ),
     h('div', { class: 'stats' },
@@ -430,6 +434,11 @@ function renderStudy() {
 }
 
 window.addEventListener('message', (e) => {
+  if (previewFrame && e.source === previewFrame.contentWindow && e.data) {
+    if (e.data.type === 'ready') { previewReady = true; sendPreview(); }
+    else if (e.data.type === 'key') handleKey({ key: e.data.key, ctrlKey: e.data.ctrl, metaKey: false, shiftKey: false, preventDefault() {} });
+    return;
+  }
   if (!frame || e.source !== frame.contentWindow || !e.data) return;
   if (e.data.type === 'ready') {
     if (state.study) state.study.ready = true;
@@ -440,9 +449,67 @@ window.addEventListener('message', (e) => {
 });
 
 // ---------- proposals ----------
+// Each proposal lists every change in it (one per card or edit). The
+// selected change is shown in full beside the list: its card rendered in a
+// sandboxed iframe, then every field, with the old value struck through for
+// edits. Each change, each proposal, or everything can be accepted or
+// rejected.
+const KIND_LABEL = {
+  add_note: 'New card', update_note: 'Edit', set_tags: 'Tags', create_deck: 'New deck',
+  move_cards: 'Move', suspend: 'Suspend', unsuspend: 'Unsuspend',
+};
+const kindLabel = (item) => KIND_LABEL[item.kind] || 'Change';
+const reviewItems = () => state.proposals.flatMap((p) => p.items.map((item) => ({ p, item })));
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/// Plain text of a field's HTML, for lists (never inserted as HTML).
+function plainText(html) {
+  const doc = new DOMParser().parseFromString(`<body>${html}`, 'text/html');
+  for (const br of doc.querySelectorAll('br,div,p,li')) br.append(' ');
+  return doc.body.textContent.replace(/\s+/g, ' ').trim();
+}
+
+function headline(item) {
+  const filled = item.fields.map((f) => plainText(f.value)).filter((v) => v).slice(0, 2);
+  return filled.length ? filled.join('  ·  ') : item.summary;
+}
+
+/// Position of the selected change in the flat list, kept valid.
+function reviewPos() {
+  const all = reviewItems();
+  if (!all.length) return -1;
+  state.reviewPos = Math.min(Math.max(0, state.reviewPos || 0), all.length - 1);
+  return state.reviewPos;
+}
+
+function selectReview(pos) {
+  state.reviewPos = pos;
+  state.reviewBack = true;
+  renderProposals();
+  document.querySelector('.item.sel')?.scrollIntoView({ block: 'nearest' });
+}
+
 async function decide(id, accept) {
   const n = await call('decide', { id, accept });
-  notify(`${accept ? 'Accepted' : 'Rejected'} ${n} proposal${n === 1 ? '' : 's'}`);
+  notify(`${accept ? 'Accepted' : 'Rejected'} ${plural(n, 'proposal')}`);
+  await afterDecision();
+}
+
+/// Accept or reject one change; the rest of its proposal keeps waiting.
+async function decideItem(id, index, accept) {
+  // Remember the change after this one: indices shift once part of a
+  // proposal is decided (and accepting a card can take its new deck along).
+  const all = reviewItems();
+  const at = all.findIndex(({ p, item }) => p.id === id && item.index === index);
+  const next = all[at + 1] || all[at - 1];
+  await call('decide_items', { id, items: [index], accept });
+  notify(`${accept ? 'Accepted' : 'Rejected'} 1 change`);
+  await afterDecision();
+  const found = next ? reviewItems().findIndex(({ p, item }) => p.id === next.p.id && item.summary === next.item.summary) : -1;
+  if (found >= 0 && state.screen === 'proposals') selectReview(found);
+}
+
+async function afterDecision() {
   await refresh();
   if (!state.proposals.length && state.screen === 'proposals') {
     state.screen = 'decks';
@@ -450,26 +517,132 @@ async function decide(id, accept) {
   }
 }
 
+let previewFrame = null; // the proposal preview iframe, created once
+let previewReady = false;
+
+function sendPreview() {
+  const all = reviewItems();
+  const sel = all[reviewPos()];
+  if (!previewFrame || !previewReady || !sel?.item.preview) return;
+  const c = sel.item.preview;
+  previewFrame.contentWindow.postMessage({
+    type: 'show', css: c.css, html: state.reviewBack ? c.answer : c.question, ord: 0,
+    nexti: c.nexti_style, dark: isDark(), vars: cardVars(),
+  }, '*');
+}
+
+function itemButtons(p, item, labels = false) {
+  return h('div', { class: 'decide' },
+    h('button', {
+      class: labels ? 'btn' : 'icon-btn reject', title: 'Reject this change',
+      onclick: (e) => { e.stopPropagation(); decideItem(p.id, item.index, false); },
+    }, labels ? ['Reject', kbd('X')] : '✕'),
+    h('button', {
+      class: labels ? 'btn primary' : 'icon-btn accept', title: 'Accept this change',
+      onclick: (e) => { e.stopPropagation(); decideItem(p.id, item.index, true); },
+    }, labels ? ['Accept', kbd('Enter')] : '✓'));
+}
+
+function fieldRows(item) {
+  const rows = item.fields
+    .filter((f) => f.value.trim() || f.old != null)
+    .map((f) => h('div', { class: 'field' },
+      h('div', { class: 'name' }, f.name),
+      h('div', { class: 'value' },
+        f.old != null ? h('div', { class: 'old' }, plainText(f.old) || '(empty)') : null,
+        h('div', { class: f.old != null ? 'new' : '' }, plainText(f.value) || '(empty)'))));
+  if (item.tags.length || item.old_tags) {
+    rows.push(h('div', { class: 'field' },
+      h('div', { class: 'name' }, 'Tags'),
+      h('div', { class: 'value' },
+        item.old_tags ? h('div', { class: 'old' }, item.old_tags.join(' ') || '(none)') : null,
+        h('div', { class: item.old_tags ? 'new tags' : 'tags' }, item.tags.join(' ') || '(none)'))));
+  }
+  return rows;
+}
+
 function renderProposals() {
   const root = document.getElementById('screen-proposals');
+  const all = reviewItems();
+  const waiting = all.length;
   const toolbar = h('div', { class: 'toolbar' },
-    h('div', { class: 'title' }, 'Proposals'),
+    h('div', { class: 'heading' },
+      h('div', { class: 'title' }, 'Proposals'),
+      h('div', { class: 'sub' }, waiting
+        ? `${plural(waiting, 'change')} waiting. Nothing changes until you accept.`
+        : 'Changes your agents suggest wait here for your OK.')),
     h('div', { class: 'grow' }),
-    state.proposals.length ? h('button', { class: 'btn', onclick: () => decide(null, false) }, 'Reject all') : null,
-    state.proposals.length ? h('button', { class: 'btn primary', onclick: () => decide(null, true) }, 'Accept all', kbd('A')) : null,
+    waiting ? h('button', { class: 'btn', onclick: () => decide(null, false) }, 'Reject all') : null,
+    waiting ? h('button', { class: 'btn primary', onclick: () => decide(null, true) },
+      `Accept all ${waiting}`, kbd('A')) : null,
   );
-  if (!state.proposals.length) {
+  if (!waiting) {
     root.replaceChildren(toolbar, h('div', { class: 'empty' },
       h('h2', {}, 'Nothing to review'),
       h('div', {}, 'When an agent proposes cards or edits, they wait here until you accept them.')));
     return;
   }
-  root.replaceChildren(toolbar, h('div', { class: 'proposals' }, state.proposals.map((p) =>
-    h('article', { class: 'proposal' },
-      h('div', { class: 'meta' }, h('b', {}, p.who), h('span', {}, p.when), h('div', { class: 'grow' }),
-        h('button', { class: 'btn', onclick: () => decide(p.id, false) }, 'Reject'),
-        h('button', { class: 'btn primary', onclick: () => decide(p.id, true) }, 'Accept')),
-      h('ul', {}, p.summary.map((line) => h('li', {}, line)))))));
+  const pos = reviewPos();
+  const selected = all[pos];
+  let flat = 0;
+  const list = h('div', { class: 'proposals' }, state.proposals.map((p) => {
+    const folded = state.foldedProposals.has(p.id);
+    const rows = p.items.map((item) => {
+      const at = flat++;
+      return h('div', {
+        class: 'item' + (at === pos ? ' sel' : ''), onclick: () => selectReview(at),
+      },
+      h('span', { class: 'badge kind ' + item.kind }, kindLabel(item)),
+      h('div', { class: 'what' },
+        h('div', { class: 'line' }, headline(item)),
+        item.deck ? h('div', { class: 'deck' }, item.deck.split('::').join(' / ')) : null),
+      itemButtons(p, item));
+    });
+    return h('article', { class: 'proposal' + (folded ? ' folded' : '') },
+      h('div', { class: 'meta' },
+        h('button', {
+          class: 'fold', title: folded ? 'Show changes' : 'Hide changes',
+          onclick: () => {
+            if (!state.foldedProposals.delete(p.id)) state.foldedProposals.add(p.id);
+            renderProposals();
+          },
+        }, folded ? chevronRight() : chevronDown()),
+        h('span', { class: 'avatar' }, (p.who[0] || '?').toUpperCase()),
+        h('b', {}, p.who),
+        h('span', {}, `${plural(p.items.length, 'change')} · ${p.when}`),
+        h('div', { class: 'grow' }),
+        h('button', { class: 'btn', onclick: () => decide(p.id, false) }, 'Reject all'),
+        h('button', { class: 'btn primary', onclick: () => decide(p.id, true) }, 'Accept all')),
+      folded ? null : h('div', { class: 'items' }, rows));
+  }));
+
+  const { p, item } = selected;
+  if (!previewFrame) {
+    previewFrame = h('iframe', { title: 'Card preview', sandbox: 'allow-scripts', src: `${state.base}/card.html` });
+  }
+  const cards = item.cards > 1 ? ` · ${plural(item.cards, 'card')}, first shown` : '';
+  const detail = h('aside', { class: 'detail' },
+    h('div', { class: 'detail-head' },
+      h('div', {},
+        h('div', { class: 'kind-line' }, kindLabel(item) + cards),
+        item.deck ? h('div', { class: 'deck' }, item.deck.split('::').join(' / ') +
+          (item.note_type ? ` · ${item.note_type}` : '')) : null),
+      h('div', { class: 'grow' }),
+      itemButtons(p, item, true)),
+    item.preview ? h('div', { class: 'preview' },
+      h('div', { class: 'card-frame' }, previewFrame),
+      h('div', { class: 'sides' },
+        h('button', { class: state.reviewBack ? '' : 'on', onclick: () => { state.reviewBack = false; renderProposals(); } }, 'Front'),
+        h('button', { class: state.reviewBack ? 'on' : '', onclick: () => { state.reviewBack = true; renderProposals(); } }, 'Back'),
+        h('span', { class: 'hint' }, kbd('Space'), ' flip'))) : null,
+    h('div', { class: 'fields' }, item.fields.length || item.tags.length ? fieldRows(item) : h('div', {}, item.summary)));
+
+  // Keep the list's scroll position across re-renders.
+  const oldList = root.querySelector('.proposals');
+  const top = oldList ? oldList.scrollTop : 0;
+  root.replaceChildren(toolbar, h('div', { class: 'review' }, list, detail));
+  list.scrollTop = top;
+  sendPreview();
 }
 
 // ---------- pairing ----------
@@ -530,7 +703,8 @@ function entryView(e) {
     case 'thought': return h('div', { class: 'msg thought' }, e.text);
     case 'tool': {
       const mark = e.status === 'completed' ? '✓' : e.status === 'failed' ? '✗' : '…';
-      return h('div', { class: 'msg tool ' + e.status }, h('span', { class: 'mark' }, mark), e.title);
+      const times = e.repeats > 1 ? ` ×${e.repeats}` : '';
+      return h('div', { class: 'msg tool ' + e.status }, h('span', { class: 'mark' }, mark), e.title + times);
     }
     case 'plan': return h('div', { class: 'msg plan' }, 'Plan', h('ol', {}, e.steps.map((s) => h('li', {}, s))));
     default: return h('div', { class: 'msg notice' }, e.text);
@@ -616,7 +790,18 @@ function handleKey(e) {
   if (key === 'a' && state.screen !== 'proposals') { e.preventDefault(); openAdd(); return; }
   if (key === 'c') { go('pair'); return; }
   if (key === 'i') { importPackage(); return; }
-  if (state.screen === 'proposals' && key === 'a') { decide(null, true); return; }
+  if (state.screen === 'proposals') {
+    const all = reviewItems();
+    const sel = all[reviewPos()];
+    if (key === 'a') decide(null, true);
+    else if (!sel) return;
+    else if (key === 'j' || key === 'ArrowDown') { e.preventDefault(); selectReview(Math.min(all.length - 1, state.reviewPos + 1)); }
+    else if (key === 'k' || key === 'ArrowUp') { e.preventDefault(); selectReview(Math.max(0, state.reviewPos - 1)); }
+    else if (key === 'Enter') { e.preventDefault(); decideItem(sel.p.id, sel.item.index, true); }
+    else if (key === 'x' || key === 'Delete' || key === 'Backspace') { e.preventDefault(); decideItem(sel.p.id, sel.item.index, false); }
+    else if (key === ' ') { e.preventDefault(); state.reviewBack = !state.reviewBack; renderProposals(); }
+    return;
+  }
   if (state.screen !== 'decks') return;
   const sel = state.decks[state.selected];
   if (key === 'j' || key === 'ArrowDown') { e.preventDefault(); moveSelection(1); }
@@ -649,7 +834,7 @@ async function start() {
   state.collection = cfg.collection;
   if (cfg.theme) document.documentElement.dataset.theme = cfg.theme;
   loadFonts(cfg.resource_base);
-  window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => sendCard());
+  window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => { sendCard(); sendPreview(); });
   for (const b of document.querySelectorAll('.nav[data-screen]')) {
     b.addEventListener('click', () => (b.dataset.screen === 'add' ? openAdd() : go(b.dataset.screen)));
   }
