@@ -4354,9 +4354,8 @@ dependencies = [
  "nexti-acp",
  "nexti-core",
  "nexti-import",
+ "nexti-mcp",
  "nexti-store",
- "rmcp",
- "schemars 1.2.3",
  "serde",
  "serde_json",
  "tempfile",
@@ -4420,6 +4419,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "nexti-mcp"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "axum",
+ "http",
+ "nexti-core",
+ "nexti-store",
+ "rmcp",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "time",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "nexti-server"
 version = "0.0.1"
 dependencies = [
@@ -4427,6 +4444,7 @@ dependencies = [
  "axum",
  "nexti-core",
  "nexti-import",
+ "nexti-mcp",
  "nexti-store",
  "serde",
  "serde_json",
@@ -6021,23 +6039,32 @@ version = "3.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cd5a841e76c67fd1268613d8117baaf6b021019b07bc152b2dca77865865fc2d"
 dependencies = [
+ "async-trait",
  "base64 0.23.1",
+ "bytes",
  "chrono",
  "futures",
+ "http",
+ "http-body",
+ "http-body-util",
  "indexmap 2.14.2",
  "jiff 1.1.0",
  "libc",
  "pastey 0.2.3",
  "percent-encoding",
  "pin-project-lite",
+ "rand 0.10.4",
  "rmcp-macros",
  "schemars 1.2.3",
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "sse-stream",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-stream",
  "tokio-util",
+ "tower-service",
  "tracing",
  "unicode-general-category",
  "unicode-normalization",
@@ -6776,6 +6803,19 @@ checksum = "a6cd504cecbfe7eef649988840f9a6cb768d11085efec138f8e99f160632d867"
 dependencies = [
  "cc",
  "rsqlite-vfs",
+]
+
+[[package]]
+name = "sse-stream"
+version = "0.2.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c25ac7aff0abd1dbc474536e40416e1102c7dd9bfba0b9861c6d357f835dcfb4"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "http-body",
+ "http-body-util",
+ "pin-project-lite",
 ]
 
 [[package]]
@@ -7562,6 +7602,17 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "tokio-stream"
+version = "0.1.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a3d06f0b082ba57c26b79407372e57cf2a1e28124f78e9479fe80322cf53420b"
+dependencies = [
+ "futures-core",
+ "pin-project-lite",
+ "tokio",
 ]
 
 [[package]]

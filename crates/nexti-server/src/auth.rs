@@ -82,3 +82,26 @@ impl FromRequestParts<AppState> for Auth {
         Ok(Auth(token))
     }
 }
+
+/// Middleware for `/mcp`: a valid token is required (and counted against
+/// its rate limit) before any MCP message is handled. Tools check scopes.
+pub async fn require_token(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let (mut parts, body) = req.into_parts();
+    if let Err(e) = Auth::from_request_parts(&mut parts, &state).await {
+        let mut r = e.into_response();
+        if r.status() == axum::http::StatusCode::UNAUTHORIZED {
+            r.headers_mut().insert(
+                axum::http::header::WWW_AUTHENTICATE,
+                axum::http::HeaderValue::from_static("Bearer realm=\"nexti\""),
+            );
+        }
+        return r;
+    }
+    next.run(axum::extract::Request::from_parts(parts, body))
+        .await
+}
