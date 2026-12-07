@@ -15,11 +15,11 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
 use crate::{
-    ChangeStatus, Result, Store, StoreError, card_from_row, from_ms, media_dir_for, parse_uuid,
+    ChangeStatus, Result, Store, StoreError, Tx, card_from_row, from_ms, media_dir_for, parse_uuid,
     to_ms,
 };
 
-const CARD_COLUMNS: &str =
+pub(crate) const CARD_COLUMNS: &str =
     "id, note, deck, ordinal, state, queue, due_ms, new_position, interval_days,
     ease_factor, reps, lapses, remaining_steps, stability, difficulty, stability_fast,
     desired_retention, last_review_ms, flags";
@@ -67,12 +67,30 @@ pub struct StudyCard {
     pub counts: DueCountsView,
     /// Interval each button would give, formatted ("10m", "4d").
     pub intervals: [(Rating, String); 4],
+    /// Play the card's audio when each side appears (deck option).
+    pub autoplay_audio: bool,
+    /// Replaying the answer also replays the question's audio (deck option).
+    pub replay_question_audio: bool,
 }
 
 #[derive(Serialize, Deserialize)]
-struct AnswerUndo {
+pub(crate) struct AnswerUndo {
     cards: Vec<Card>,
     review: ReviewId,
+}
+
+impl AnswerUndo {
+    /// Put the cards back as they were and drop the review.
+    pub(crate) fn restore(&self, tx: &Tx<'_>) -> Result<()> {
+        for c in &self.cards {
+            tx.update_card(c)?;
+        }
+        tx.tx.execute(
+            "DELETE FROM revlog WHERE id = ?1",
+            [self.review.0.to_string()],
+        )?;
+        Ok(())
+    }
 }
 
 impl Collection {
@@ -181,6 +199,8 @@ impl Collection {
             rendered,
             counts: counts.into(),
             intervals,
+            autoplay_audio: card_config.autoplay_audio,
+            replay_question_audio: card_config.replay_question_audio,
         }))
     }
 
@@ -324,13 +344,7 @@ impl Collection {
         };
         let undo: AnswerUndo = serde_json::from_str(&undo)?;
         let tx = self.store.begin()?;
-        for c in &undo.cards {
-            tx.update_card(c)?;
-        }
-        tx.tx.execute(
-            "DELETE FROM revlog WHERE id = ?1",
-            [undo.review.0.to_string()],
-        )?;
+        undo.restore(&tx)?;
         tx.set_change_status(ChangeId(parse_uuid(&id)?), ChangeStatus::Undone)?;
         tx.commit()?;
         Ok(undo.cards.first().map(|c| c.id))
@@ -363,7 +377,7 @@ impl Collection {
         Ok(out)
     }
 
-    fn configs(&self) -> Result<HashMap<DeckConfigId, DeckConfig>> {
+    pub(crate) fn configs(&self) -> Result<HashMap<DeckConfigId, DeckConfig>> {
         Ok(self
             .store
             .deck_configs()?
@@ -372,14 +386,17 @@ impl Collection {
             .collect())
     }
 
-    fn config_for(&self, deck: &Deck) -> Result<DeckConfig> {
-        Ok(deck
-            .config
-            .and_then(|id| self.configs().ok()?.remove(&id))
+    /// A deck's preset. Decks without one use the default preset, which is
+    /// stored under the nil id once it has been changed (e.g. optimised).
+    pub(crate) fn config_for(&self, deck: &Deck) -> Result<DeckConfig> {
+        let id = deck.config.unwrap_or(DeckConfigId(uuid::Uuid::nil()));
+        Ok(self
+            .configs()?
+            .remove(&id)
             .unwrap_or_else(study::default_config))
     }
 
-    fn config_for_deck_id(&self, decks: &[Deck], id: DeckId) -> Result<DeckConfig> {
+    pub(crate) fn config_for_deck_id(&self, decks: &[Deck], id: DeckId) -> Result<DeckConfig> {
         match decks.iter().find(|d| d.id == id) {
             Some(d) => self.config_for(d),
             None => Ok(study::default_config()),

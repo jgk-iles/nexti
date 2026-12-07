@@ -63,10 +63,11 @@ body.nx-default input#typeans:focus{border-color:var(--nx-accent)}
     playing = null;
     if (window.speechSynthesis) speechSynthesis.cancel();
   }
-  function autoplay(root) {
+  let side = { answer: false, replayQuestion: true };
+  function autoplay(root, all) {
     stopMedia();
     const token = playToken;
-    const items = [...root.querySelectorAll('[data-autoplay="1"]')];
+    const items = [...root.querySelectorAll(all ? '[data-autoplay]' : '[data-autoplay="1"]')];
     const next = (i) => {
       if (token !== playToken || i >= items.length) return;
       const el = items[i];
@@ -133,12 +134,18 @@ body.nx-default input#typeans:focus{border-color:var(--nx-accent)}
     window.scrollTo(0, 0);
     const box = qa.querySelector('input#typeans');
     if (box) box.focus();
-    autoplay(qa);
+    side = { answer: !!m.answer, replayQuestion: m.replayQuestion !== false };
+    if (m.autoplay !== false) autoplay(qa, false);
+    else stopMedia();
   }
   window.addEventListener('message', (e) => {
     if (e.source !== window.parent || !e.data || typeof e.data !== 'object') return;
     if (e.data.type === 'show') show(e.data);
     if (e.data.type === 'clear') { seq++; stopMedia(); qa.replaceChildren(); }
+    if (e.data.type === 'stop') stopMedia();
+    // Replay: everything on the question; on the answer, the question's
+    // media too unless the deck skips it.
+    if (e.data.type === 'replay') autoplay(qa, !side.answer || side.replayQuestion);
   });
   // Keys pressed inside the card go back to the app, so study keys work
   // wherever focus is (typing into a card's own input is left alone).

@@ -14,6 +14,11 @@ pub enum Op {
     CreateDeck {
         deck: Deck,
     },
+    /// A new note type (fields, templates and CSS), such as a stock type a
+    /// fresh collection does not have yet.
+    CreateNoteType {
+        note_type: NoteType,
+    },
     AddNote {
         deck: DeckId,
         note: Note,
@@ -36,6 +41,11 @@ pub enum Op {
     Unsuspend {
         cards: Vec<CardId>,
     },
+    /// Create or replace a study options preset (limits, steps, desired
+    /// retention, FSRS parameters).
+    SetDeckConfig {
+        config: DeckConfig,
+    },
     /// A whole package brought in from another app. The rows it created are
     /// written in the same transaction; this op records that it happened, by
     /// whom, and what it added, so history shows one entry per import.
@@ -46,6 +56,13 @@ pub enum Op {
         card: CardId,
         rating: Rating,
         review: ReviewId,
+    },
+    /// Put back what an earlier applied change altered. Refused when a
+    /// later applied change touched the same notes, cards, decks or presets
+    /// (undo that one first). Undoing several changes is one change set
+    /// with the newest first.
+    Undo {
+        change: ChangeId,
     },
 }
 

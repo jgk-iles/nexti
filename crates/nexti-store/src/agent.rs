@@ -14,6 +14,7 @@ use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 use time::OffsetDateTime;
 
+use crate::history::{UndoStep, UndoSteps};
 use crate::{ChangeStatus, Collection, Result, StoreError, Tx, from_ms, parse_uuid, to_ms};
 
 /// What happened to a submitted change.
@@ -91,11 +92,26 @@ pub struct NoteView {
 pub enum AgentError {
     #[error(transparent)]
     Op(#[from] OpError),
+    /// The caller (a token) is not allowed to do this.
+    #[error("not allowed for this token: {0}")]
+    Forbidden(String),
     #[error(transparent)]
     Store(#[from] StoreError),
 }
 
 pub type AgentResult<T> = std::result::Result<T, AgentError>;
+
+impl From<rusqlite::Error> for AgentError {
+    fn from(e: rusqlite::Error) -> Self {
+        Self::Store(StoreError::Sqlite(e))
+    }
+}
+
+impl From<serde_json::Error> for AgentError {
+    fn from(e: serde_json::Error) -> Self {
+        Self::Store(StoreError::Json(e))
+    }
+}
 
 fn invalid(msg: impl Into<String>) -> AgentError {
     AgentError::Op(OpError::Invalid(msg.into()))
@@ -169,6 +185,52 @@ impl Collection {
     }
 
     /// The deck with this name (ignoring case, as Anki does), if any.
+    /// Ops that change some fields (by name; others keep their value)
+    /// and/or replace the tags of a note.
+    pub fn update_note_ops(
+        &self,
+        id: NoteId,
+        fields: &BTreeMap<String, String>,
+        tags: Option<Vec<String>>,
+    ) -> AgentResult<Vec<Op>> {
+        let note = self.note(id)?;
+        let mut ops = Vec::new();
+        if !fields.is_empty() {
+            if let Some(k) = fields.keys().find(|k| !note.fields.contains_key(*k)) {
+                let names: Vec<_> = note.fields.keys().collect();
+                return Err(invalid(format!(
+                    "this note has no field {k:?}; its fields are {names:?}"
+                )));
+            }
+            let nt = self.note_type_by_name(&note.note_type)?;
+            let fields = nt
+                .fields
+                .iter()
+                .map(|f| {
+                    fields
+                        .get(&f.name)
+                        .or(note.fields.get(&f.name))
+                        .cloned()
+                        .unwrap_or_default()
+                })
+                .collect();
+            ops.push(Op::UpdateNoteFields { note: id, fields });
+        }
+        if let Some(tags) = tags {
+            ops.push(Op::SetTags { note: id, tags });
+        }
+        if ops.is_empty() {
+            return Err(invalid("nothing to change: give fields and/or tags"));
+        }
+        Ok(ops)
+    }
+
+    /// A deck by name (case-insensitive).
+    pub fn deck_by_name(&self, name: &str) -> AgentResult<Deck> {
+        self.find_deck(name)?
+            .ok_or_else(|| invalid(format!("no deck named {name:?}")))
+    }
+
     fn find_deck(&self, name: &str) -> Result<Option<Deck>> {
         let name = normalize_deck_name(name).unwrap_or_default().to_lowercase();
         Ok(self
@@ -286,8 +348,9 @@ impl Collection {
             }
             WriteMode::Apply => {
                 let tx = self.store.begin()?;
-                apply_ops(&tx, &resolved, now)?;
-                tx.record_change(&change, ChangeStatus::Applied)?;
+                let undo = apply_ops(&tx, &resolved, now)?;
+                let undo = serde_json::to_value(UndoSteps { steps: undo })?;
+                tx.record_change_with_undo(&change, ChangeStatus::Applied, Some(&undo))?;
                 tx.commit()?;
                 "applied"
             }
@@ -376,8 +439,8 @@ impl Collection {
         let ops = self.resolve_decks(&proposal.change.ops)?;
         self.validate_all(&ops)?;
         let tx = self.store.begin()?;
-        apply_ops(&tx, &ops, now)?;
-        tx.set_change_status(id, ChangeStatus::Applied)?;
+        let undo = apply_ops(&tx, &ops, now)?;
+        tx.mark_applied(id, &serde_json::to_value(UndoSteps { steps: undo })?)?;
         tx.commit()?;
         Ok(())
     }
@@ -408,8 +471,10 @@ impl Collection {
             idempotency_key: None,
         };
         let tx = self.store.begin()?;
-        apply_ops(&tx, &resolved, now)?;
-        tx.record_change(&part, ChangeStatus::Applied)?;
+        let undo = serde_json::to_value(UndoSteps {
+            steps: apply_ops(&tx, &resolved, now)?,
+        })?;
+        tx.record_change_with_undo(&part, ChangeStatus::Applied, Some(&undo))?;
         tx.set_change_ops(id, &rest)?;
         tx.commit()?;
         Ok(())
@@ -555,6 +620,7 @@ impl Collection {
                 }
                 Op::Suspend { .. } => item.kind = "suspend",
                 Op::Unsuspend { .. } => item.kind = "unsuspend",
+                Op::CreateNoteType { .. } => item.kind = "create_note_type",
                 _ => {}
             }
             out.push(item);
@@ -706,7 +772,16 @@ impl Collection {
     fn validate_all(&self, ops: &[Op]) -> AgentResult<Vec<String>> {
         let mut decks = self.store.decks()?;
         let mut out = Vec::with_capacity(ops.len());
+        let mut undone = Vec::new();
         for op in ops {
+            // Undoing several changes: each sees the ones before it as
+            // already undone.
+            if let Op::Undo { change } = op {
+                self.check_undoable(*change, &undone)?;
+                undone.push(*change);
+                out.push(self.describe_with(op, &decks));
+                continue;
+            }
             out.push(self.validate(op, &decks)?);
             if let Op::CreateDeck { deck } = op {
                 decks.push(deck.clone());
@@ -782,9 +857,35 @@ impl Collection {
                 }
             }
             Op::Suspend { .. } | Op::Unsuspend { .. } => {}
+            Op::SetDeckConfig { config } => {
+                if !(0.7..=0.99).contains(&config.desired_retention) {
+                    return Err(invalid("desired retention must be between 0.70 and 0.99"));
+                }
+                if !config.fsrs_params.is_empty()
+                    && nexti_core::scheduler::Scheduler::new(&config.fsrs_params, 0.9).is_err()
+                {
+                    return Err(invalid("these FSRS parameters are not valid"));
+                }
+            }
+            Op::CreateNoteType { note_type } => {
+                let existing = self.store.note_types()?;
+                if existing.iter().any(|n| n.id == note_type.id) {
+                    return Err(invalid("note type id already in use"));
+                }
+                if existing.iter().any(|n| n.name == note_type.name) {
+                    return Err(invalid(format!(
+                        "a note type named {:?} already exists",
+                        note_type.name
+                    )));
+                }
+                if note_type.fields.is_empty() || note_type.templates.is_empty() {
+                    return Err(invalid("a note type needs at least one field and template"));
+                }
+            }
             Op::Import(_) | Op::Answer { .. } => {
                 return Err(invalid("this kind of change cannot be submitted"));
             }
+            Op::Undo { change } => self.check_undoable(*change, &[])?,
         }
         Ok(self.describe_with(op, decks))
     }
@@ -863,9 +964,25 @@ impl Collection {
                 format!("Move {} cards to {}", cards.len(), deck_name(deck))
             }
             Op::Suspend { cards } => format!("Suspend {} cards", cards.len()),
+            Op::CreateNoteType { note_type } => format!("New note type: {}", note_type.name),
             Op::Unsuspend { cards } => format!("Unsuspend {} cards", cards.len()),
+            Op::SetDeckConfig { config } => format!(
+                "Update preset {:?}: retention {:.0}%, {} new/day, {} FSRS parameters",
+                config.name,
+                config.desired_retention * 100.0,
+                config.new_per_day,
+                if config.fsrs_params.is_empty() {
+                    "default"
+                } else {
+                    "custom"
+                }
+            ),
             Op::Import(s) => format!("Import {}", s.source),
             Op::Answer { rating, .. } => format!("Answer a card ({rating:?})"),
+            Op::Undo { change } => match self.history_entry(*change) {
+                Ok(Some(e)) => format!("Undo {} ({})", e.summary, e.actor),
+                _ => format!("Undo change {}", short_id(&change.0)),
+            },
         }
     }
 }
@@ -1009,11 +1126,24 @@ fn split_ops(ops: &[Op], chosen: &[usize]) -> (Vec<Op>, Vec<Op>) {
 }
 
 /// Apply validated ops inside a transaction.
-fn apply_ops(tx: &Tx<'_>, ops: &[Op], now: OffsetDateTime) -> Result<()> {
+/// Apply validated ops inside a transaction. Returns what undoing them
+/// restores, captured before each write.
+pub(crate) fn apply_ops(tx: &Tx<'_>, ops: &[Op], now: OffsetDateTime) -> Result<Vec<UndoStep>> {
+    let mut undo = Vec::new();
     for op in ops {
         match op {
-            Op::CreateDeck { deck } => tx.insert_deck(deck)?,
+            Op::CreateDeck { deck } => {
+                tx.insert_deck(deck)?;
+                undo.push(UndoStep::DeleteDeck { deck: deck.id });
+            }
+            Op::CreateNoteType { note_type } => {
+                tx.insert_note_type(note_type)?;
+                undo.push(UndoStep::DeleteNoteType {
+                    note_type: note_type.id,
+                });
+            }
             Op::AddNote { deck, note } => {
+                undo.push(UndoStep::DeleteNote { note: note.id });
                 let note_type = note_type_for(tx, note.note_type)?;
                 let mut note = note.clone();
                 note.modified = now;
@@ -1052,6 +1182,7 @@ fn apply_ops(tx: &Tx<'_>, ops: &[Op], now: OffsetDateTime) -> Result<()> {
                 }
             }
             Op::UpdateNoteFields { note, fields } => {
+                undo.push(UndoStep::restore_note(tx, *note)?);
                 tx.tx.execute(
                     "UPDATE notes SET fields = ?2, modified_ms = ?3 WHERE id = ?1",
                     params![
@@ -1061,15 +1192,20 @@ fn apply_ops(tx: &Tx<'_>, ops: &[Op], now: OffsetDateTime) -> Result<()> {
                     ],
                 )?;
                 // New cloze numbers or newly filled templates add cards.
-                add_missing_cards(tx, *note)?;
+                let added = add_missing_cards(tx, *note)?;
+                if let Some(UndoStep::RestoreNote { remove_cards, .. }) = undo.last_mut() {
+                    *remove_cards = added;
+                }
             }
             Op::SetTags { note, tags } => {
+                undo.push(UndoStep::restore_note(tx, *note)?);
                 tx.tx.execute(
                     "UPDATE notes SET tags = ?2, modified_ms = ?3 WHERE id = ?1",
                     params![note.0.to_string(), serde_json::to_string(tags)?, to_ms(now)],
                 )?;
             }
             Op::MoveCards { cards, deck } => {
+                undo.push(UndoStep::restore_cards(tx, cards)?);
                 for c in cards {
                     tx.tx.execute(
                         "UPDATE cards SET deck = ?2 WHERE id = ?1",
@@ -1078,6 +1214,7 @@ fn apply_ops(tx: &Tx<'_>, ops: &[Op], now: OffsetDateTime) -> Result<()> {
                 }
             }
             Op::Suspend { cards } | Op::Unsuspend { cards } => {
+                undo.push(UndoStep::restore_cards(tx, cards)?);
                 let queue = if matches!(op, Op::Suspend { .. }) {
                     "suspended"
                 } else {
@@ -1090,10 +1227,15 @@ fn apply_ops(tx: &Tx<'_>, ops: &[Op], now: OffsetDateTime) -> Result<()> {
                     )?;
                 }
             }
+            Op::SetDeckConfig { config } => {
+                undo.push(UndoStep::restore_config(tx, config.id)?);
+                tx.upsert_deck_config(config)?;
+            }
+            Op::Undo { change } => crate::history::undo_in_tx(tx, *change)?,
             Op::Import(_) | Op::Answer { .. } => {}
         }
     }
-    Ok(())
+    Ok(undo)
 }
 
 fn note_type_for(tx: &Tx<'_>, id: NoteTypeId) -> Result<NoteType> {
@@ -1136,7 +1278,7 @@ fn note_type_for(tx: &Tx<'_>, id: NoteTypeId) -> Result<NoteType> {
     })
 }
 
-fn add_missing_cards(tx: &Tx<'_>, note: NoteId) -> Result<()> {
+fn add_missing_cards(tx: &Tx<'_>, note: NoteId) -> Result<Vec<CardId>> {
     let (nt_id, fields): (String, String) = tx.tx.query_row(
         "SELECT note_type, fields FROM notes WHERE id = ?1",
         [note.0.to_string()],
@@ -1156,8 +1298,11 @@ fn add_missing_cards(tx: &Tx<'_>, note: NoteId) -> Result<()> {
             deck = Some(r.get::<_, String>(1)?);
         }
     }
-    let Some(deck) = deck else { return Ok(()) };
+    let Some(deck) = deck else {
+        return Ok(Vec::new());
+    };
     let deck = DeckId(parse_uuid(&deck)?);
+    let mut added = Vec::new();
     for ordinal in card_ordinals(&nt, &fields) {
         if existing.contains(&ordinal) {
             continue;
@@ -1167,8 +1312,10 @@ fn add_missing_cards(tx: &Tx<'_>, note: NoteId) -> Result<()> {
             [],
             |r| r.get(0),
         )?;
+        let id = CardId::new();
+        added.push(id);
         tx.insert_card(&Card {
-            id: CardId::new(),
+            id,
             note,
             deck,
             ordinal,
@@ -1187,5 +1334,5 @@ fn add_missing_cards(tx: &Tx<'_>, note: NoteId) -> Result<()> {
             flags: 0,
         })?;
     }
-    Ok(())
+    Ok(added)
 }

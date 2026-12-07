@@ -11,13 +11,26 @@ repository.workspace = true
 [dependencies]
 nexti-core.workspace = true
 nexti-store.workspace = true
+nexti-mcp.workspace = true
+nexti-import.workspace = true
+tempfile.workspace = true
 anyhow.workspace = true
+argon2.workspace = true
+rusqlite.workspace = true
+sha2.workspace = true
 axum.workspace = true
+clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+time.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+utoipa.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tower.workspace = true
 
 [[bin]]
 name = "nexti-server"

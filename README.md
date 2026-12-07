@@ -61,7 +61,42 @@ or in a JSON MCP config (Claude Desktop and others):
 { "mcpServers": { "nexti": { "command": "nexti", "args": ["mcp"] } } }
 ```
 
-Tools: `list_decks`, `list_note_types`, `search_notes`, `get_note`, `add_notes`, `create_deck`, `update_note`, `preview_card`, `get_change`, `list_proposals`. Agents' writes don't touch the collection directly: they become proposals that you accept or reject in the desktop app (press **P**) or with `nexti proposals [accept|reject <id|all>]`. Adding notes to a deck that doesn't exist yet proposes the deck too. The app picks up new proposals while it's open.
+Tools: `list_decks`, `list_note_types`, `search_notes`, `search_syntax`, `stats`, `why_due`, `get_note`, `add_notes`, `create_deck`, `update_note`, `preview_card`, `image_occlusion_field`, `add_image_occlusion_note_type`, `get_change`, `list_proposals`, `history`, `undo_changes`, and a review session: `review_next` (question only), `review_reveal` (the back) and `review_answer` (records the rating the user agrees to; FSRS schedules). Read-only resources: `nexti://schema`, `nexti://search-syntax`, `nexti://stats`, `nexti://decks`. Agents' writes don't touch the collection directly: they become proposals that you accept or reject in the desktop app (press **P**) or with `nexti proposals [accept|reject <id|all>]`. Adding notes to a deck that doesn't exist yet proposes the deck too. The app picks up new proposals while it's open.
+
+For clients that speak Streamable HTTP, `nexti mcp --http 127.0.0.1:7879` serves the same tools at `http://127.0.0.1:7879/mcp` (loopback only, since it has no authentication). On a server, `nexti-server` serves them at `/mcp` for any client with an API token (see below); the token's scopes and deck limits apply.
+
+## Export
+
+`nexti export deck.apkg` writes an Anki package of the whole collection (or one deck with `--deck`, and without due dates or history with `--no-scheduling`, for sharing). Notes keep their Anki ids and guids, so importing into the Anki collection they came from updates them rather than adding copies. `nexti export --full backup.zip` writes Nexti's open format: `collection.json` with everything (decks, presets, note types, notes, cards, reviews, the change log), `collection.sqlite` and the media. Both are in the app (press **E** on the deck list) and at `GET /v1/export`.
+
+## REST API
+
+`nexti-server <collection>` serves the API on `127.0.0.1:7878` (change with `NEXTI_ADDR`). Every `/v1` call needs a token:
+
+```sh
+nexti token create "my script" --scopes read,add --decks Japanese   # prints the secret once
+curl -H "Authorization: Bearer nxt_…" localhost:7878/v1/decks
+```
+
+Scopes are `read`, `add`, `edit` and `review`; `--decks` limits a token to some decks and their subdecks. A token's writes arrive as proposals unless you pass `--auto` (or tick "Apply its changes without review" under API tokens in the app). Requests are limited per token (`NEXTI_RATE_LIMIT`, default 300 a minute). The OpenAPI spec is at `/v1/openapi.json`.
+
+## Running a server for several people
+
+The short version is `docker compose up -d`; [docs/self-hosting.md](docs/self-hosting.md) covers Docker, HTTPS, systemd, settings and backups.
+
+`nexti-server --data /srv/nexti` keeps an account list and one collection per person under that folder. Add people with `nexti-server --data /srv/nexti user add joe` (the password comes from `NEXTI_PASSWORD` or stdin). Without `--data`, the server serves one collection and `NEXTI_PASSWORD` is its sign-in password.
+
+People and apps can sign in for a token with `POST /v1/auth/login`. Agents that support MCP sign-in (Claude, for example) only need the server's address: point them at `https://your-server/mcp` and they open a Nexti sign-in page, where you choose what the agent may do. Each sign-in creates an ordinary API token named after the agent, so you can see and revoke it under API tokens. Set `NEXTI_PUBLIC_URL` when the server sits behind a proxy.
+
+## Sync
+
+In the desktop app, open **Sync** (or press S on the deck list), enter the server address, your user name and password, and press Connect. From the command line, `nexti sync connect https://your-server --user joe` does the same: it signs in, connects the local collection and uploads it. After that, `nexti sync` syncs and `nexti sync status` shows where things stand. Another device that connects to the same account downloads everything, media included.
+
+Every change is recorded as it is written, so imports, study, undo and agent changes all sync. When two devices edit the same thing, the later edit wins. For notes this is decided field by field, so edits to different fields on two devices both survive. The other edit stays in history. Proposals sync too, so you can accept an agent's proposal on any device.
+
+## History and undo
+
+Every change is logged with who made it: you, an agent, or a token. See it in the app (press **Y**) or with `nexti history`, and undo with the Undo button, `nexti undo <id>…` or `nexti undo --last N`. An undo is refused when a later change touched the same notes or cards, so you never lose later work by accident; undo that one too. Imports can't be undone yet. Agents can undo too, but like any other agent write it arrives as a proposal.
 
 ## Pairing with your own agent (ACP)
 

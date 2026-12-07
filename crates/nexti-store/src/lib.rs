@@ -65,17 +65,33 @@ pub enum StoreError {
     Version { found: u32 },
     #[error("corrupt value in {0}")]
     Corrupt(&'static str),
+    /// A change that cannot be undone, or not yet.
+    #[error("cannot undo: {0}")]
+    Undo(String),
     #[error("search: {0}")]
     Search(#[from] nexti_core::search::SearchError),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error("sync: {0}")]
+    Sync(String),
 }
 
 pub type Result<T> = std::result::Result<T, StoreError>;
 
 mod agent;
 mod collection;
+mod history;
+mod media;
 mod search;
+mod stats;
+mod sync;
+mod tokens;
 pub use agent::{AgentError, AgentResult, FieldValue, NoteView, Proposal, ProposalItem, Submitted};
 pub use collection::{Collection, DeckSummary, DueCountsView, StudyCard};
+pub use history::{HistoryEntry, actor_label};
+pub use stats::{OptimizeOutcome, Stats};
+pub use sync::{PullPage, PushOutcome, SYNC_TABLES, SyncRow, SyncTarget, safe_media_name};
+pub use tokens::{Scope, TokenInfo};
 
 /// Folder holding a collection's media files: `<collection>.media` beside it.
 pub fn media_dir_for(collection: &Path) -> PathBuf {
@@ -128,8 +144,11 @@ impl Store {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.execute_batch(SCHEMA)?;
+        conn.execute_batch(&sync::schema())?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-        Ok(Self { conn })
+        let store = Self { conn };
+        sync::backfill(&store)?;
+        Ok(store)
     }
 
     /// Start a write transaction. It rolls back unless [`Tx::commit`] is called.
@@ -381,11 +400,40 @@ impl Tx<'_> {
         Ok(())
     }
 
+    /// Mark an accepted proposal applied, with what undoing it restores.
+    /// Its time becomes now, so history orders it by when it took effect.
+    pub fn mark_applied(&self, id: ChangeId, undo: &serde_json::Value) -> Result<()> {
+        self.tx.execute(
+            "UPDATE changes SET status = 'applied', undo = ?2, created_at_ms = ?3 WHERE id = ?1",
+            params![
+                id.0.to_string(),
+                undo.to_string(),
+                to_ms(OffsetDateTime::now_utc())
+            ],
+        )?;
+        Ok(())
+    }
+
     pub fn set_change_status(&self, id: ChangeId, status: ChangeStatus) -> Result<()> {
         self.tx.execute(
             "UPDATE changes SET status = ?2 WHERE id = ?1",
             params![id.0.to_string(), status.as_str()],
         )?;
+        Ok(())
+    }
+
+    /// Insert or replace a preset.
+    pub fn upsert_deck_config(&self, config: &DeckConfig) -> Result<()> {
+        self.tx
+            .prepare_cached(
+                "INSERT INTO deck_configs (id, name, config) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(id) DO UPDATE SET name = excluded.name, config = excluded.config",
+            )?
+            .execute(params![
+                config.id.0.to_string(),
+                config.name,
+                serde_json::to_string(config)?
+            ])?;
         Ok(())
     }
 

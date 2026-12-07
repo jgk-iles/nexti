@@ -48,6 +48,6 @@ that uses answer time) can sit on top.
 
 - Core: `typing::grade` and `RenderedCard::answer_with_typed`.
 - Tauri study screen: the card reports what you type; revealing marks it.
-- MCP: `mark_typed_answer` for agents running a review.
+- MCP (`nexti-mcp`): `review_reveal` takes the user's `typed` answer and returns the verdict and suggested rating; `mark_typed_answer` marks any expected/typed pair.
 - CLI: `nexti typing` for the settings. REST gets it with the `/v1` API (M4.1).
 - The GPUI app is frozen and still shows the plain answer.

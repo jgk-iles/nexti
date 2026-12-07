@@ -23,6 +23,10 @@ const state = {
   study: null, // { deck, path, card, shown, answered, total, ready }
   pair: null,
   agents: [],
+  history: [],
+  historyPos: 0,
+  tokens: [],
+  newSecret: null,
 };
 
 // ---------- small DOM helpers ----------
@@ -121,6 +125,7 @@ async function poll() {
     if (v !== state.dataVersion) {
       const before = state.proposals.length;
       await refresh();
+      if (state.screen === 'history') await loadHistory();
       const after = state.proposals.length;
       if (after > before) {
         const who = state.proposals[after - 1].who;
@@ -190,7 +195,7 @@ function studyTarget() {
 // ---------- rendering ----------
 function render() {
   document.body.classList.toggle('studying', state.screen === 'study');
-  for (const s of ['decks', 'study', 'proposals', 'pair']) {
+  for (const s of ['decks', 'study', 'proposals', 'history', 'tokens', 'sync', 'pair']) {
     document.getElementById('screen-' + s).classList.toggle('on', state.screen === s);
   }
   for (const b of document.querySelectorAll('.nav[data-screen]')) {
@@ -203,13 +208,19 @@ function render() {
   if (state.screen === 'decks') renderDecks();
   if (state.screen === 'proposals') renderProposals();
   if (state.screen === 'pair') renderPair();
+  if (state.screen === 'history') renderHistory();
+  if (state.screen === 'tokens') renderTokens();
+  if (state.screen === 'sync') renderSync();
   renderHints();
 }
 
 function renderHints() {
   const hints = {
-    decks: [['J K', 'move'], ['← →', 'fold'], ['Enter', 'study'], ['P', 'proposals'], ['C', 'pair'], ['I', 'import']],
+    decks: [['J K', 'move'], ['← →', 'fold'], ['Enter', 'study'], ['P', 'proposals'], ['C', 'pair'], ['Y', 'history'], ['I', 'import'], ['E', 'export'], ['S', 'sync']],
     proposals: [['J K', 'move'], ['Enter', 'accept'], ['X', 'reject'], ['Space', 'flip'], ['A', 'accept all'], ['Esc', 'back']],
+    history: [['J K', 'move'], ['Z', 'undo'], ['Esc', 'back']],
+    tokens: [['Esc', 'back']],
+    sync: [['Esc', 'back']],
     pair: [['Enter', 'send'], ['Shift Enter', 'new line'], ['Esc', 'stop / back']],
     study: [],
   }[state.screen];
@@ -231,6 +242,7 @@ function renderDecks() {
   const toolbar = h('div', { class: 'toolbar' },
     h('div', { class: 'title' }, 'Decks'),
     h('div', { class: 'grow' }),
+    h('button', { class: 'btn', onclick: exportPackage }, 'Export', kbd('E')),
     h('button', { class: 'btn', onclick: importPackage }, 'Import', kbd('I')),
   );
   if (!state.decks.length) {
@@ -315,7 +327,27 @@ function sendCard() {
     nexti: s.card.nexti_style,
     dark: isDark(),
     vars: cardVars(),
+    answer: s.shown,
+    autoplay: s.card.autoplay && !audioMuted(),
+    replayQuestion: s.card.replay_question,
   }, '*');
+}
+
+// Audio: the deck's options decide autoplay; the speaker button mutes it for
+// this app (a local preference, not collection data).
+const audioMuted = () => localStorage.getItem('nexti.muteAutoplay') === '1';
+const hasMedia = (c) => /data-sound=|data-tts-text=|class="nx-video"/.test(c.question + c.answer);
+
+function replay() {
+  frame?.contentWindow?.postMessage({ type: 'replay' }, '*');
+}
+
+function toggleMute() {
+  const muted = !audioMuted();
+  localStorage.setItem('nexti.muteAutoplay', muted ? '1' : '0');
+  if (muted) frame?.contentWindow?.postMessage({ type: 'stop' }, '*');
+  notify(muted ? 'Audio will not play automatically' : 'Audio plays automatically');
+  renderStudy();
 }
 
 async function openDeck(id) {
@@ -424,6 +456,11 @@ function renderStudy() {
     h('div', { class: 'grow' }),
     c ? h('div', { class: 'counts' },
       h('span', { class: 'new' }, c.new), h('span', { class: 'learning' }, c.learning), h('span', { class: 'due' }, c.review)) : '',
+    c && hasMedia(c) ? h('button', { class: 'ghost', onclick: replay, title: 'Replay audio' }, 'Replay', kbd('R')) : '',
+    c && hasMedia(c) ? h('button', {
+      class: 'ghost', onclick: toggleMute,
+      title: audioMuted() ? 'Audio is muted: click to play it automatically' : 'Click to stop playing audio automatically',
+    }, audioMuted() ? 'Autoplay off' : 'Autoplay on') : '',
     h('button', { class: 'ghost', onclick: undo }, 'Undo', kbd('U')),
   );
   const left = c ? c.new + c.learning + c.review : 0;
@@ -765,9 +802,112 @@ async function importPackage() {
   }
 }
 
+async function exportPackage() {
+  const line = await call('export');
+  if (line) notify(line);
+}
+
+// ---------- history ----------
+async function loadHistory() {
+  state.history = await call('history', { limit: 200 });
+  state.historyPos = Math.min(state.historyPos, Math.max(0, state.history.length - 1));
+  if (state.screen === 'history') renderHistory();
+}
+
+function when(iso) {
+  const d = new Date(iso);
+  const today = new Date();
+  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return d.toDateString() === today.toDateString() ? time : `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })} ${time}`;
+}
+
+async function undoChange(id) {
+  try {
+    const lines = await call('undo_changes', { ids: [id] });
+    notify(lines.join('; '));
+  } catch (_) { return; }
+  await refresh();
+  await loadHistory();
+}
+
+function renderHistory() {
+  const root = document.getElementById('screen-history');
+  const toolbar = h('div', { class: 'toolbar' }, h('div', { class: 'title' }, 'History'));
+  if (!state.history.length) {
+    root.replaceChildren(toolbar, h('div', { class: 'empty' }, h('h2', {}, 'No changes yet'),
+      h('div', {}, 'Everything you, your agents and your tokens change shows up here, and most of it can be undone.')));
+    return;
+  }
+  const rows = state.history.map((e, i) => h('div', { class: `hrow ${e.status}${i === state.historyPos ? ' sel' : ''}`, onclick: () => { state.historyPos = i; renderHistory(); } },
+    h('div', { class: 'when' }, when(e.at)),
+    h('div', { class: 'who' }, e.actor),
+    h('div', { class: 'what', title: e.summary }, e.summary),
+    h('div', { class: 'status' }, e.status),
+    e.undoable ? h('button', { class: 'btn', onclick: (ev) => { ev.stopPropagation(); undoChange(e.id); } }, 'Undo') : h('div'),
+  ));
+  root.replaceChildren(toolbar, h('div', { class: 'history' }, ...rows));
+  root.querySelector('.hrow.sel')?.scrollIntoView({ block: 'nearest' });
+}
+
+// ---------- API tokens ----------
+async function loadTokens() {
+  state.tokens = await call('tokens');
+  if (state.screen === 'tokens') renderTokens();
+}
+
+async function createToken(form) {
+  const scopes = [...form.querySelectorAll('input[name=scope]:checked')].map((i) => i.value);
+  try {
+    state.newSecret = await call('token_create', {
+      name: form.querySelector('[name=name]').value,
+      scopes,
+      decks: form.querySelector('[name=decks]').value.split(','),
+      auto: form.querySelector('[name=auto]').checked,
+    });
+  } catch (_) { return; }
+  await loadTokens();
+}
+
+async function revokeToken(id) {
+  try { await call('token_revoke', { id }); } catch (_) { return; }
+  notify('Token revoked');
+  await loadTokens();
+}
+
+function renderTokens() {
+  const root = document.getElementById('screen-tokens');
+  const check = (v, on) => h('label', {}, h('input', { type: 'checkbox', name: 'scope', value: v, checked: on }), v);
+  const form = h('form', { class: 'token-form', onsubmit: (e) => { e.preventDefault(); createToken(e.target); } },
+    h('label', {}, 'Name', h('input', { type: 'text', name: 'name', placeholder: 'e.g. My script' })),
+    h('label', {}, 'Limit to decks (optional, comma-separated)', h('input', { type: 'text', name: 'decks', placeholder: 'All decks' })),
+    h('div', { class: 'checks' }, check('read', true), check('add', false), check('edit', false), check('review', false)),
+    h('div', { class: 'checks' }, h('label', {}, h('input', { type: 'checkbox', name: 'auto' }), 'Apply its changes without review')),
+    h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'submit' }, 'Create token')),
+  );
+  const secret = state.newSecret && h('div', {},
+    h('div', { class: 'muted' }, 'Copy this token now. It is not shown again.'),
+    h('div', { class: 'secret' }, state.newSecret));
+  const rows = state.tokens.map((t) => h('div', { class: 'trow' },
+    h('div', { class: 'muted' }, t.id),
+    h('div', {}, t.name),
+    h('div', { class: 'muted' }, `${t.scopes.join(', ')} · ${t.decks.length ? t.decks.join(', ') : 'all decks'}${t.auto ? ' · no review' : ''}`),
+    h('button', { class: 'btn', onclick: () => revokeToken(t.id) }, 'Revoke'),
+  ));
+  root.replaceChildren(
+    h('div', { class: 'toolbar' }, h('div', { class: 'title' }, 'API tokens')),
+    h('div', { class: 'tokens' },
+      h('div', { class: 'muted' }, 'Tokens let scripts and remote agents use the Nexti API (nexti-server). Their changes arrive as proposals unless you let them apply without review.'),
+      form, secret || h('div'),
+      ...(rows.length ? rows : [h('div', { class: 'muted' }, 'No tokens yet.')])),
+  );
+}
+
 // ---------- keys ----------
 function go(screen) {
+  if (screen === 'tokens') { state.newSecret = null; loadTokens(); }
+  if (screen === 'sync') loadSync();
   state.screen = screen;
+  if (screen === 'history') loadHistory();
   if (screen !== 'study') state.notice = state.notice || null;
   render();
 }
@@ -791,12 +931,23 @@ function handleKey(e) {
     else if (key === ' ' || key === 'Enter') { e.preventDefault(); s?.shown ? rate(s.suggested || 3) : reveal(); }
     else if (['1', '2', '3', '4'].includes(key)) rate(Number(key));
     else if (key === 'u') undo();
+    else if (key === 'r' || key === 'R') { e.preventDefault(); replay(); }
     return;
   }
   if (key === 'Escape' && state.screen !== 'decks') { go('decks'); return; }
   if (key === 'p') { go('proposals'); return; }
   if (key === 'c') { go('pair'); return; }
   if (key === 'i') { importPackage(); return; }
+  if (key === 'e' && state.screen === 'decks') { exportPackage(); return; }
+  if (key === 's' && state.screen === 'decks') { syncNow(); return; }
+  if (key === 'y' && state.screen !== 'history') { go('history'); return; }
+  if (state.screen === 'history') {
+    const sel = state.history[state.historyPos];
+    if (key === 'j' || key === 'ArrowDown') { e.preventDefault(); state.historyPos = Math.min(state.history.length - 1, state.historyPos + 1); renderHistory(); }
+    else if (key === 'k' || key === 'ArrowUp') { e.preventDefault(); state.historyPos = Math.max(0, state.historyPos - 1); renderHistory(); }
+    else if (key === 'z' && sel?.undoable) undoChange(sel.id);
+    return;
+  }
   if (state.screen === 'proposals') {
     const all = reviewItems();
     const sel = all[reviewPos()];

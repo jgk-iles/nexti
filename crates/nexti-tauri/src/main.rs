@@ -11,8 +11,10 @@
 
 mod commands;
 mod markdown;
+mod occlusion;
 mod pair;
 mod protocol;
+mod sync;
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -83,9 +85,15 @@ fn main() -> Result<()> {
             commands::answer,
             commands::mark_typed,
             commands::undo,
+            commands::history,
+            commands::undo_changes,
+            commands::tokens,
+            commands::token_create,
+            commands::token_revoke,
             commands::decide,
             commands::decide_items,
             commands::import,
+            commands::export,
             commands::data_version,
             pair::pair_agents,
             pair::pair_state,
@@ -94,6 +102,14 @@ fn main() -> Result<()> {
             pair::pair_cancel,
             pair::pair_answer,
             pair::pair_stop,
+            occlusion::occlusion_parse,
+            occlusion::occlusion_field,
+            occlusion::occlusion_note_type,
+            occlusion::media_add,
+            sync::sync_status,
+            sync::sync_connect,
+            sync::sync_now,
+            sync::sync_disconnect,
         ])
         .run(tauri::generate_context!())
         .context("running the Tauri app")?;

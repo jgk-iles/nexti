@@ -1,0 +1,23 @@
+[package]
+name = "nexti-mcp"
+description = "Nexti's MCP server: tools and resources over the core operations, for local (stdio, localhost HTTP) and remote use."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+nexti-core.workspace = true
+nexti-store.workspace = true
+anyhow.workspace = true
+axum.workspace = true
+http = "1"
+rmcp.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+time.workspace = true
+tokio.workspace = true
+uuid.workspace = true

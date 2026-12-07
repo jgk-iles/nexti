@@ -3,7 +3,9 @@
 //! an agent, and the reverse.
 
 pub mod model;
+pub mod occlusion;
 pub mod ops;
+pub mod optimizer;
 pub mod render;
 pub mod scheduler;
 pub mod search;
