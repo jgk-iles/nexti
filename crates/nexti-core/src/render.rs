@@ -4,15 +4,19 @@
 //! Supported template syntax, matching Anki:
 //! - `{{Field}}`, with filters applied right to left: `{{text:Field}}`,
 //!   `{{furigana:F}}`, `{{kana:F}}`, `{{kanji:F}}`, `{{hint:F}}`, `{{type:F}}`,
-//!   `{{cloze:F}}`, `{{type:cloze:F}}`
+//!   `{{cloze:F}}`, `{{cloze-only:F}}`, `{{type:cloze:F}}`, `{{tts en_US:F}}`
 //! - sections: `{{#Field}}…{{/Field}}` (shown when non-empty) and
 //!   `{{^Field}}…{{/Field}}` (shown when empty)
 //! - special fields: `{{FrontSide}}`, `{{Tags}}`, `{{Deck}}`, `{{Subdeck}}`,
 //!   `{{Type}}`, `{{Card}}`, `{{CardFlag}}`
-//! - cloze deletions `{{c1::text}}` and `{{c1::text::hint}}`, nested too
-//! - `[sound:file]` becomes a replay button
-//! - MathJax-style `\(…\)` and `\[…\]` become MathML in Rust, so no MathJax
-//!   bundle is needed and the card shows in one frame
+//! - cloze deletions `{{c1::text}}`, `{{c1::text::hint}}` and `{{c1,2::text}}`,
+//!   nested too, and image occlusion clozes (see `render/occlusion.rs`)
+//! - `[sound:file]` becomes a replay button (or a `<video>`), TTS tags become
+//!   speak buttons (see `render/av.rs`)
+//! - MathJax-style `\(…\)` and `\[…\]`, and Anki's `[$]…[/$]`, become MathML
+//!   in Rust, so no MathJax bundle is needed and the card shows in one frame
+//!
+//! Coverage against Anki is tracked in `docs/anki-note-types.md`.
 //!
 //! Media references stay relative (`<img src="cat.jpg">`); each client serves
 //! the collection's media folder as the page's base URL.
@@ -23,6 +27,10 @@ use std::sync::OnceLock;
 use math_core::{LatexToMathML, MathCoreConfig, MathDisplay};
 
 use crate::model::{NoteType, NoteTypeKind};
+
+mod av;
+mod latex;
+mod occlusion;
 
 /// Everything a template can refer to for one card.
 pub struct CardContext<'a> {
@@ -79,8 +87,8 @@ pub fn render_card(ctx: &CardContext<'_>) -> RenderedCard {
     let question = r.render(&template.front, Side::Question(()), "");
     let answer = r.render(&template.back, Side::Answer, &question);
     RenderedCard {
-        question: finish(&question),
-        answer: finish(&answer),
+        question: finish(&question, nt.latex.svg),
+        answer: finish(&answer, nt.latex.svg),
         css: nt.css.clone(),
     }
 }
@@ -91,8 +99,12 @@ pub fn card_ordinals(note_type: &NoteType, fields: &[String]) -> Vec<u16> {
     match note_type.kind {
         NoteTypeKind::Cloze => {
             let mut numbers = BTreeSet::new();
-            for f in fields {
-                cloze_numbers(f, &mut numbers);
+            let used = cloze_fields(note_type);
+            for (i, f) in fields.iter().enumerate() {
+                let name = note_type.fields.get(i).map(|f| f.name.as_str());
+                if used.is_empty() || name.is_some_and(|n| used.contains(n)) {
+                    cloze_numbers(f, &mut numbers);
+                }
             }
             numbers
                 .into_iter()
@@ -121,6 +133,24 @@ pub fn card_ordinals(note_type: &NoteType, fields: &[String]) -> Vec<u16> {
                 .collect()
         }
     }
+}
+
+/// Names of the fields a cloze note type's front template uses with a
+/// `cloze` filter (Anki only makes cards from clozes in those fields).
+fn cloze_fields(note_type: &NoteType) -> BTreeSet<&str> {
+    let mut used = BTreeSet::new();
+    for t in note_type.templates.iter().take(1) {
+        for token in tokenize(&t.front) {
+            if let Token::Field(tag) = token {
+                let mut parts: Vec<&str> = tag.split(':').map(str::trim).collect();
+                let name = parts.pop().unwrap_or_default();
+                if parts.contains(&"cloze") {
+                    used.insert(name);
+                }
+            }
+        }
+    }
+    used
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -189,7 +219,8 @@ impl Renderer<'_> {
         let mut parts: Vec<&str> = tag.split(':').map(str::trim).collect();
         let name = parts.pop().unwrap_or_default();
         if name == "FrontSide" && parts.is_empty() {
-            return front.to_owned();
+            // Sounds from the question are not replayed when the answer shows.
+            return av::mark_front_side(front);
         }
         let Some(mut value) = self.lookup(name) else {
             return error_html(&format!("Unknown field: {name}"));
@@ -205,11 +236,13 @@ impl Renderer<'_> {
             value = match *filter {
                 "text" => strip_html(&value),
                 "cloze" => cloze(&value, self.ctx.ordinal as u32 + 1, side),
+                "cloze-only" => cloze_only(&value, self.ctx.ordinal as u32 + 1, side),
                 "furigana" => furigana(&value, Ruby::Both),
                 "kana" => furigana(&value, Ruby::Reading),
                 "kanji" => furigana(&value, Ruby::Base),
                 "hint" => hint(&value, name),
                 "type" => type_box(&strip_html(&value), side),
+                f if f.starts_with("tts ") => av::tts_tag(&f[4..], &value),
                 // Unknown filters (add-on ones) are skipped, keeping the value.
                 _ => value,
             };
@@ -284,33 +317,55 @@ fn matching_close(tokens: &[Token<'_>], open: usize, name: &str) -> usize {
 enum ClozeNode {
     Text(String),
     Cloze {
-        number: u32,
+        /// One cloze can belong to several cards: `{{c1,2::…}}`.
+        numbers: Vec<u32>,
         children: Vec<ClozeNode>,
         hint: Option<String>,
     },
 }
 
-/// Parse `{{cN::…::hint}}` deletions, allowing nesting.
+/// `1,2` style list after `{{c`, deduplicated and sorted.
+fn parse_cloze_numbers(s: &str) -> Option<Vec<u32>> {
+    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit() || b == b',') {
+        return None;
+    }
+    let set: BTreeSet<u32> = s.split(',').filter_map(|n| n.parse().ok()).collect();
+    (!set.is_empty()).then(|| set.into_iter().collect())
+}
+
+fn numbers_attr(numbers: &[u32]) -> String {
+    numbers
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// Parse `{{cN::…::hint}}` and `{{cN,M::…}}` deletions, allowing nesting.
 fn parse_cloze(text: &str) -> Vec<ClozeNode> {
-    fn parse(s: &str, pos: &mut usize, nested: bool) -> (Vec<ClozeNode>, Option<String>) {
+    fn parse(
+        s: &str,
+        pos: &mut usize,
+        nested: bool,
+        depth: usize,
+    ) -> (Vec<ClozeNode>, Option<String>) {
         let mut nodes = Vec::new();
         let mut buf = String::new();
         let mut hint = None;
         while *pos < s.len() {
             let rest = &s[*pos..];
-            if let Some(after) = rest.strip_prefix("{{c")
-                && let Some(digits_len) = after.find("::")
-                && digits_len > 0
-                && after[..digits_len].bytes().all(|b| b.is_ascii_digit())
+            if depth < 10
+                && let Some(after) = rest.strip_prefix("{{c")
+                && let Some(list_len) = after.find("::")
+                && let Some(numbers) = parse_cloze_numbers(&after[..list_len])
             {
                 if !buf.is_empty() {
                     nodes.push(ClozeNode::Text(std::mem::take(&mut buf)));
                 }
-                let number = after[..digits_len].parse().unwrap_or(0);
-                *pos += 3 + digits_len + 2;
-                let (children, h) = parse(s, pos, true);
+                *pos += 3 + list_len + 2;
+                let (children, h) = parse(s, pos, true, depth + 1);
                 nodes.push(ClozeNode::Cloze {
-                    number,
+                    numbers,
                     children,
                     hint: h,
                 });
@@ -321,7 +376,8 @@ fn parse_cloze(text: &str) -> Vec<ClozeNode> {
                     *pos += 2;
                     break;
                 }
-                if hint.is_none() && rest.starts_with("::") {
+                let is_occlusion = nodes.is_empty() && buf.starts_with("image-occlusion:");
+                if hint.is_none() && !is_occlusion && rest.starts_with("::") {
                     // Hint runs to the closing braces.
                     let end = rest[2..].find("}}").map(|e| e + 2).unwrap_or(rest.len());
                     hint = Some(rest[2..end].to_owned());
@@ -339,22 +395,30 @@ fn parse_cloze(text: &str) -> Vec<ClozeNode> {
         (nodes, hint)
     }
     let mut pos = 0;
-    parse(text, &mut pos, false).0
+    parse(text, &mut pos, false, 0).0
 }
 
 fn cloze_numbers(text: &str, out: &mut BTreeSet<u32>) {
     fn walk(nodes: &[ClozeNode], out: &mut BTreeSet<u32>) {
         for n in nodes {
             if let ClozeNode::Cloze {
-                number, children, ..
+                numbers, children, ..
             } = n
             {
-                out.insert(*number);
+                out.extend(numbers.iter().copied());
                 walk(children, out);
             }
         }
     }
     walk(&parse_cloze(text), out);
+}
+
+/// The shape spec of an image occlusion cloze (`image-occlusion:rect:…`).
+fn occlusion_spec(children: &[ClozeNode]) -> Option<&str> {
+    match children {
+        [ClozeNode::Text(t)] => t.strip_prefix("image-occlusion:"),
+        _ => None,
+    }
 }
 
 fn cloze(text: &str, active: u32, side: Side) -> String {
@@ -363,29 +427,32 @@ fn cloze(text: &str, active: u32, side: Side) -> String {
             match n {
                 ClozeNode::Text(t) => out.push_str(t),
                 ClozeNode::Cloze {
-                    number,
+                    numbers,
                     children,
                     hint,
                 } => {
+                    let is_active = numbers.contains(&active);
+                    let ords = numbers_attr(numbers);
+                    if let Some(spec) = occlusion_spec(children) {
+                        out.push_str(&occlusion::cloze_div(spec, &ords, is_active, side));
+                        continue;
+                    }
                     let mut inner = String::new();
                     walk(children, active, side, &mut inner);
-                    if *number == active {
-                        match side {
-                            Side::Question(()) => {
-                                let shown = hint.as_deref().unwrap_or("...");
-                                out.push_str(&format!(
-                                    r#"<span class="cloze" data-ordinal="{number}">[{}]</span>"#,
-                                    shown
-                                ));
-                            }
-                            Side::Answer => out.push_str(&format!(
-                                r#"<span class="cloze" data-ordinal="{number}">{inner}</span>"#
-                            )),
+                    match (is_active, side) {
+                        (true, Side::Question(())) => {
+                            let shown = hint.as_deref().unwrap_or("...");
+                            out.push_str(&format!(
+                                r#"<span class="cloze" data-cloze="{}" data-ordinal="{ords}">[{shown}]</span>"#,
+                                escape(&inner)
+                            ));
                         }
-                    } else {
-                        out.push_str(&format!(
-                            r#"<span class="cloze-inactive" data-ordinal="{number}">{inner}</span>"#
-                        ));
+                        (true, Side::Answer) => out.push_str(&format!(
+                            r#"<span class="cloze" data-ordinal="{ords}">{inner}</span>"#
+                        )),
+                        (false, _) => out.push_str(&format!(
+                            r#"<span class="cloze-inactive" data-ordinal="{ords}">{inner}</span>"#
+                        )),
                     }
                 }
             }
@@ -403,6 +470,44 @@ fn cloze(text: &str, active: u32, side: Side) -> String {
     out
 }
 
+/// `{{cloze-only:Field}}`: just the active deletions, comma separated (the
+/// hint or `...` on the question side, the text on the answer side).
+fn cloze_only(text: &str, active: u32, side: Side) -> String {
+    fn walk(nodes: &[ClozeNode], active: u32, side: Side, out: &mut Vec<String>) {
+        for n in nodes {
+            if let ClozeNode::Cloze {
+                numbers,
+                children,
+                hint,
+            } = n
+            {
+                if numbers.contains(&active) && occlusion_spec(children).is_none() {
+                    out.push(match side {
+                        Side::Question(()) => hint.clone().unwrap_or_else(|| "...".into()),
+                        Side::Answer => plain_cloze_text(children),
+                    });
+                }
+                walk(children, active, side, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(&parse_cloze(text), active, side, &mut out);
+    out.join(", ")
+}
+
+/// A cloze's text with any nested deletions revealed.
+fn plain_cloze_text(nodes: &[ClozeNode]) -> String {
+    let mut out = String::new();
+    for n in nodes {
+        match n {
+            ClozeNode::Text(t) => out.push_str(t),
+            ClozeNode::Cloze { children, .. } => out.push_str(&plain_cloze_text(children)),
+        }
+    }
+    out
+}
+
 /// The text of the active cloze, for `{{type:cloze:…}}`.
 fn cloze_answer_text(text: &str, active: u32) -> String {
     fn walk(nodes: &[ClozeNode], active: u32, inside: bool, out: &mut Vec<String>) {
@@ -411,8 +516,8 @@ fn cloze_answer_text(text: &str, active: u32) -> String {
                 ClozeNode::Text(t) if inside => out.push(t.clone()),
                 ClozeNode::Text(_) => {}
                 ClozeNode::Cloze {
-                    number, children, ..
-                } => walk(children, active, inside || *number == active, out),
+                    numbers, children, ..
+                } => walk(children, active, inside || numbers.contains(&active), out),
             }
         }
     }
@@ -485,28 +590,13 @@ fn type_box(expected: &str, side: Side) -> String {
 
 // ---- post-processing ---------------------------------------------------
 
-/// Sound tags and LaTeX, applied once to the whole rendered side.
-fn finish(html: &str) -> String {
-    latex_to_mathml(&sound_buttons(html))
-}
-
-fn sound_buttons(html: &str) -> String {
-    let mut out = String::with_capacity(html.len());
-    let mut rest = html;
-    while let Some(start) = rest.find("[sound:") {
-        let Some(len) = rest[start + 7..].find(']') else {
-            break;
-        };
-        out.push_str(&rest[..start]);
-        let file = &rest[start + 7..start + 7 + len];
-        out.push_str(&format!(
-            r#"<button class="replay-button soundLink" data-sound="{0}" onclick="new Audio(this.dataset.sound).play()" aria-label="Play {0}">▶</button>"#,
-            escape(file)
-        ));
-        rest = &rest[start + 7 + len + 1..];
-    }
-    out.push_str(rest);
-    out
+/// Media, TTS, LaTeX and image occlusion, applied once to the whole
+/// rendered side.
+fn finish(html: &str, svg_latex: bool) -> String {
+    let html = latex::render(html, svg_latex);
+    let html = av::render(&html);
+    let html = occlusion::render(&html);
+    latex_to_mathml(&html)
 }
 
 fn converter() -> &'static LatexToMathML {
@@ -741,17 +831,14 @@ mod tests {
         let c1 = render(&nt, &[text, "x"], 0);
         assert_eq!(
             c1.question,
-            r#"<span class="cloze" data-ordinal="1">[...]</span> are the <span class="cloze-inactive" data-ordinal="2">powerhouse</span> of the cell"#
+            r#"<span class="cloze" data-cloze="Mitochondria" data-ordinal="1">[...]</span> are the <span class="cloze-inactive" data-ordinal="2">powerhouse</span> of the cell"#
         );
         assert!(
             c1.answer
                 .starts_with(r#"<span class="cloze" data-ordinal="1">Mitochondria</span>"#)
         );
         let c2 = render(&nt, &[text, "x"], 1);
-        assert!(
-            c2.question
-                .contains(r#"<span class="cloze" data-ordinal="2">[role]</span>"#)
-        );
+        assert!(c2.question.contains(r#"data-ordinal="2">[role]</span>"#));
         // Card 3 does not exist.
         assert!(render(&nt, &[text, "x"], 2).is_empty());
         assert_eq!(card_ordinals(&nt, &[text.into(), String::new()]), [0, 1]);
@@ -768,9 +855,113 @@ mod tests {
         let c2 = render(&nt, &[text], 1);
         assert_eq!(
             c2.question,
-            r#"<span class="cloze-inactive" data-ordinal="1">outer <span class="cloze" data-ordinal="2">[...]</span> end</span>"#
+            r#"<span class="cloze-inactive" data-ordinal="1">outer <span class="cloze" data-cloze="inner" data-ordinal="2">[...]</span> end</span>"#
         );
         assert_eq!(card_ordinals(&nt, &[text.into()]), [0, 1]);
+    }
+
+    #[test]
+    fn multi_card_clozes_and_cloze_only() {
+        let nt = note_type(
+            NoteTypeKind::Cloze,
+            &["Text", "Extra"],
+            &[(
+                "{{cloze:Text}}|{{cloze-only:Text}}",
+                "{{cloze:Text}}|{{cloze-only:Text}}",
+            )],
+        );
+        let text = "{{c1,3::Paris}} is in {{c2::France::country}}";
+        // Clozes in Extra are not used by the template, so make no cards.
+        assert_eq!(
+            card_ordinals(&nt, &[text.into(), "{{c9::x}}".into()]),
+            [0, 1, 2]
+        );
+        let c3 = render(&nt, &[text, ""], 2);
+        assert!(
+            c3.question.starts_with(
+                r#"<span class="cloze" data-cloze="Paris" data-ordinal="1,3">[...]</span>"#
+            ),
+            "{}",
+            c3.question
+        );
+        assert!(c3.question.ends_with("|..."), "{}", c3.question);
+        assert!(c3.answer.ends_with("|Paris"), "{}", c3.answer);
+        let c2 = render(&nt, &[text, ""], 1);
+        assert!(c2.question.ends_with("|country"), "{}", c2.question);
+        assert_eq!(cloze_answer_text(text, 3), "Paris");
+    }
+
+    #[test]
+    fn image_occlusion_cards() {
+        // Anki's stock Image Occlusion templates, abridged.
+        let front = r#"{{#Header}}<div>{{Header}}</div>{{/Header}}
+<div style="display: none">{{cloze:Occlusion}}</div>
+<div id="err"></div>
+<div id="image-occlusion-container">
+    {{Image}}
+    <canvas id="image-occlusion-canvas"></canvas>
+</div>
+<script>
+try { anki.imageOcclusion.setup(); } catch (exc) { document.getElementById("err").innerHTML = `${exc}`; }
+</script>"#;
+        let back = format!(
+            "{front}\n<div><button id=\"toggle\">Toggle Masks</button></div>\n{{{{#Back Extra}}}}<div>{{{{Back Extra}}}}</div>{{{{/Back Extra}}}}"
+        );
+        let nt = note_type(
+            NoteTypeKind::Cloze,
+            &["Occlusion", "Image", "Header", "Back Extra", "Comments"],
+            &[(front, &back)],
+        );
+        let occ = "{{c1::image-occlusion:rect:left=.1:top=.2:width=.3:height=.4:oi=1}}{{c2::image-occlusion:ellipse:left=.5:top=.5:rx=.1:ry=.1:oi=1}}";
+        let fields = [occ, r#"<img src="heart.png">"#, "Heart", "", ""];
+        let owned: Vec<String> = fields.iter().map(|f| (*f).into()).collect();
+        assert_eq!(card_ordinals(&nt, &owned), [0, 1]);
+        let c1 = render(&nt, &fields, 0);
+        assert!(
+            c1.question.contains(r#"<svg class="nx-io""#),
+            "{}",
+            c1.question
+        );
+        assert!(c1.question.contains("<rect"), "{}", c1.question);
+        assert!(c1.question.contains("<ellipse"), "{}", c1.question);
+        assert!(!c1.question.contains("<canvas"));
+        assert!(c1.answer.contains("nx-io-highlight"), "{}", c1.answer);
+        assert!(c1.answer.contains("Toggle Masks"));
+    }
+
+    #[test]
+    fn tts_filter_and_front_side_audio() {
+        let nt = note_type(
+            NoteTypeKind::Standard,
+            &["Word", "Audio"],
+            &[(
+                "{{tts ja_JP:Word}}{{Audio}}",
+                "{{FrontSide}}<hr id=answer>{{Audio}}",
+            )],
+        );
+        let c = render(&nt, &["猫", "[sound:neko.mp3]"], 0);
+        assert!(
+            c.question.contains(r#"data-tts-text="猫""#),
+            "{}",
+            c.question
+        );
+        assert!(
+            c.question
+                .contains(r#"data-sound="neko.mp3" data-autoplay="1""#)
+        );
+        // The answer replays only what is new on the answer side.
+        assert_eq!(
+            c.answer.matches(r#"data-autoplay="0""#).count(),
+            2,
+            "{}",
+            c.answer
+        );
+        assert_eq!(
+            c.answer.matches(r#"data-autoplay="1""#).count(),
+            1,
+            "{}",
+            c.answer
+        );
     }
 
     #[test]
