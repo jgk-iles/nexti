@@ -315,5 +315,8 @@ fn published_spec_is_current() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/openapi.json");
     let published: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let current = serde_json::to_value(nexti_server::ApiDoc::openapi()).unwrap();
-    assert_eq!(published, current, "docs/openapi.json is stale; regenerate it");
+    assert_eq!(
+        published, current,
+        "docs/openapi.json is stale; regenerate it"
+    );
 }
