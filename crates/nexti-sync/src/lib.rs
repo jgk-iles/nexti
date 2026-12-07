@@ -4,6 +4,7 @@
 //! The collection is locked only while rows are read or written, not while
 //! waiting on the network, so the app stays usable during a long upload.
 
+use std::ops::DerefMut;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -31,6 +32,7 @@ pub type Result<T> = std::result::Result<T, SyncError>;
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SyncReport {
     pub pushed: usize,
+    /// Rows that changed here (rows already the same are not counted).
     pub pulled: usize,
     /// Pushed rows where the server had a newer edit.
     pub kept_server: usize,
@@ -217,8 +219,14 @@ pub fn connect(
 
 /// Push local changes, then pull the server's, then move media files.
 pub fn sync(col: &Mutex<Collection>) -> Result<SyncReport> {
+    sync_with(|| col.lock().unwrap())
+}
+
+/// [`sync`] for apps that keep the collection inside their own state:
+/// `lock` is called around each piece of database work.
+pub fn sync_with<G: DerefMut<Target = Collection>>(lock: impl Fn() -> G) -> Result<SyncReport> {
     let (target, pending, media_dir) = {
-        let c = col.lock().unwrap();
+        let c = lock();
         let target = c.sync_target()?.ok_or(SyncError::NotConnected)?;
         (target, c.sync_pending()?, c.media_dir().to_owned())
     };
@@ -227,7 +235,7 @@ pub fn sync(col: &Mutex<Collection>) -> Result<SyncReport> {
     let mut missing_on_server = Vec::new();
     for chunk in pending.chunks(PUSH_CHUNK) {
         let out = client.push(chunk)?;
-        col.lock().unwrap().sync_mark_pushed(chunk)?;
+        lock().sync_mark_pushed(chunk)?;
         report.pushed += chunk.len();
         report.kept_server += out.kept_server;
         missing_on_server = out.missing_media;
@@ -243,8 +251,7 @@ pub fn sync(col: &Mutex<Collection>) -> Result<SyncReport> {
             break;
         }
     }
-    report.pulled = rows.len();
-    col.lock().unwrap().sync_apply_pull(rows, cursor)?;
+    report.pulled = lock().sync_apply_pull(rows, cursor)?;
 
     // Files the server lacks and we have go up; files we lack come down.
     for name in missing_on_server {
@@ -253,14 +260,14 @@ pub fn sync(col: &Mutex<Collection>) -> Result<SyncReport> {
             report.media_up += 1;
         }
     }
-    let missing_here = col.lock().unwrap().missing_media()?;
+    let missing_here = lock().missing_media()?;
     for name in missing_here {
         if !safe_media_name(&name) {
             continue;
         }
         match client.get_media(&name) {
             Ok(bytes) => {
-                col.lock().unwrap().put_synced_media(&name, &bytes)?;
+                lock().put_synced_media(&name, &bytes)?;
                 report.media_down += 1;
             }
             // The server may not have it either yet; try next time.

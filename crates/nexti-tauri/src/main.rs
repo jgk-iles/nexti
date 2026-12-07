@@ -14,6 +14,7 @@ mod markdown;
 mod occlusion;
 mod pair;
 mod protocol;
+mod sync;
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -104,6 +105,10 @@ fn main() -> Result<()> {
             occlusion::occlusion_field,
             occlusion::occlusion_note_type,
             occlusion::media_add,
+            sync::sync_status,
+            sync::sync_connect,
+            sync::sync_now,
+            sync::sync_disconnect,
         ])
         .run(tauri::generate_context!())
         .context("running the Tauri app")?;

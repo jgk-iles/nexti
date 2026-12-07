@@ -522,6 +522,15 @@ fn apply_row(tx: &Tx<'_>, tables: &Tables, r: &SyncRow, mode: Mode) -> Result<bo
                 // Changed here since the push: ours goes up next time.
                 return Ok(false);
             }
+            // Already the same here (often our own push coming back): no
+            // write, just note the server's time.
+            if read_row(conn, tables, table, &r.id)? == row {
+                conn.execute(
+                    "UPDATE sync_rows SET at_ms = ?3, pushed = 1, base = ?4 WHERE kind = ?1 AND id = ?2",
+                    params![table, r.id, at_ms, note_fields(r)],
+                )?;
+                return Ok(false);
+            }
         }
         Mode::Push => {
             let local_at = local.map(|(at, _)| at).unwrap_or(0);

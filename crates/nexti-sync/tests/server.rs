@@ -64,6 +64,10 @@ fn sync_over_http() {
     let up = nexti_sync::sync(&a).unwrap();
     assert!(up.pushed > 10, "{up:?}");
     assert!(up.media_up > 0, "{up:?}");
+    assert_eq!(
+        up.pulled, 0,
+        "our own rows coming back are not changes: {up:?}"
+    );
 
     // B connects to the same account and gets everything, files included.
     // A trailing slash on the address is fine.

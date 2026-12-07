@@ -320,3 +320,14 @@ body.studying #hints { padding: 12px 24px; }
 .trow { display: grid; grid-template-columns: 110px 1fr 1fr 80px; gap: 12px; align-items: center; min-height: 44px; padding: 0 16px; border-radius: 10px; font-size: 14px; }
 .tokens .muted { color: var(--muted); font-size: 13px; }
 .trow .btn { height: 28px; padding: 0 10px; font-size: 13px; }
+
+/* Sync */
+.sync-form .wide { grid-column: 1 / -1; }
+.sync-form input[type=password] {
+  height: 34px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--surface); outline: none; user-select: text; -webkit-user-select: text; color: var(--text); font: inherit; font-size: 14px;
+}
+.sync-card { display: flex; flex-direction: column; gap: 10px; padding: 16px; border-radius: 12px; background: var(--raised); }
+.sync-line { display: grid; grid-template-columns: 140px 1fr; gap: 12px; font-size: 14px; }
+.sync-card .actions { display: flex; gap: 12px; margin-top: 6px; }
+.sync-error { padding: 10px 14px; border-radius: 10px; background: var(--raised); color: var(--danger, #e5484d); font-size: 13px; }
