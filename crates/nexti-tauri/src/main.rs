@@ -3,8 +3,8 @@
 //!
 //! The Rust side is thin: Tauri commands that call the same
 //! `nexti_store::Collection` operations the CLI, REST, MCP and GPUI app use,
-//! plus ACP pairing from `nexti-acp`. The UI is plain HTML, CSS and JS in
-//! `ui/` (no Node build step). Cards render in a sandboxed iframe served from
+//! plus ACP pairing from `nexti-acp`. The UI is a React + TypeScript app in
+//! `ui/`, built by Vite into `ui/dist`. Cards render in a sandboxed iframe served from
 //! a private `nexti://` scheme with a strict CSP, like the GPUI card webview.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
