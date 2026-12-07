@@ -304,3 +304,19 @@ body.studying #hints { padding: 12px 24px; }
 .hrow .status { font-size: 12px; color: var(--subtle); }
 .hrow.undone .what, .hrow.rejected .what { color: var(--subtle); text-decoration: line-through; }
 .hrow .btn { height: 28px; padding: 0 10px; font-size: 13px; }
+
+/* API tokens */
+.tokens { display: flex; flex-direction: column; gap: 16px; max-width: 760px; }
+.token-form { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 16px; border-radius: 12px; background: var(--raised); }
+.token-form label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--muted); }
+.token-form input[type=text] {
+  height: 34px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--surface); outline: none; user-select: text; -webkit-user-select: text; color: var(--text); font: inherit; font-size: 14px;
+}
+.token-form .checks { display: flex; gap: 14px; flex-wrap: wrap; font-size: 14px; color: var(--text); flex-direction: row; align-items: center; }
+.token-form .checks label { flex-direction: row; align-items: center; gap: 6px; font-size: 14px; color: var(--text); }
+.token-form .actions { grid-column: 1 / -1; display: flex; gap: 12px; align-items: center; }
+.secret { padding: 12px 14px; border-radius: 10px; background: var(--raised); font-family: ui-monospace, monospace; font-size: 13px; word-break: break-all; user-select: text; }
+.trow { display: grid; grid-template-columns: 110px 1fr 1fr 80px; gap: 12px; align-items: center; min-height: 44px; padding: 0 16px; border-radius: 10px; font-size: 14px; }
+.tokens .muted { color: var(--muted); font-size: 13px; }
+.trow .btn { height: 28px; padding: 0 10px; font-size: 13px; }

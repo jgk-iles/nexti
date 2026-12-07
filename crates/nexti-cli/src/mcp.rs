@@ -341,41 +341,7 @@ impl NextiMcp {
     ) -> Result<String, String> {
         let mut col = self.open()?;
         let id = NoteId(parse_id(&a.id)?);
-        let note = col.note(id).map_err(err)?;
-        let mut ops = Vec::new();
-        if !a.fields.is_empty() {
-            if let Some(k) = a.fields.keys().find(|k| !note.fields.contains_key(*k)) {
-                let names: Vec<_> = note.fields.keys().collect();
-                return Err(format!(
-                    "this note has no field {k:?}; its fields are {names:?}"
-                ));
-            }
-            let note_type = col
-                .store()
-                .note_types()
-                .map_err(err)?
-                .into_iter()
-                .find(|n| n.name == note.note_type)
-                .ok_or("note type not found")?;
-            let fields = note_type
-                .fields
-                .iter()
-                .map(|f| {
-                    a.fields
-                        .get(&f.name)
-                        .or(note.fields.get(&f.name))
-                        .cloned()
-                        .unwrap_or_default()
-                })
-                .collect();
-            ops.push(Op::UpdateNoteFields { note: id, fields });
-        }
-        if let Some(tags) = a.tags {
-            ops.push(Op::SetTags { note: id, tags });
-        }
-        if ops.is_empty() {
-            return Err("nothing to change: give fields and/or tags".into());
-        }
+        let ops = col.update_note_ops(id, &a.fields, a.tags).map_err(err)?;
         self.submit(&mut col, &client, ops, false, None)
     }
 

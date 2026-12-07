@@ -25,6 +25,8 @@ const state = {
   agents: [],
   history: [],
   historyPos: 0,
+  tokens: [],
+  newSecret: null,
 };
 
 // ---------- small DOM helpers ----------
@@ -192,7 +194,7 @@ function studyTarget() {
 // ---------- rendering ----------
 function render() {
   document.body.classList.toggle('studying', state.screen === 'study');
-  for (const s of ['decks', 'study', 'proposals', 'history', 'pair']) {
+  for (const s of ['decks', 'study', 'proposals', 'history', 'tokens', 'pair']) {
     document.getElementById('screen-' + s).classList.toggle('on', state.screen === s);
   }
   for (const b of document.querySelectorAll('.nav[data-screen]')) {
@@ -206,6 +208,7 @@ function render() {
   if (state.screen === 'proposals') renderProposals();
   if (state.screen === 'pair') renderPair();
   if (state.screen === 'history') renderHistory();
+  if (state.screen === 'tokens') renderTokens();
   renderHints();
 }
 
@@ -214,6 +217,7 @@ function renderHints() {
     decks: [['J K', 'move'], ['← →', 'fold'], ['Enter', 'study'], ['P', 'proposals'], ['C', 'pair'], ['Y', 'history'], ['I', 'import']],
     proposals: [['J K', 'move'], ['Enter', 'accept'], ['X', 'reject'], ['Space', 'flip'], ['A', 'accept all'], ['Esc', 'back']],
     history: [['J K', 'move'], ['Z', 'undo'], ['Esc', 'back']],
+    tokens: [['Esc', 'back']],
     pair: [['Enter', 'send'], ['Shift Enter', 'new line'], ['Esc', 'stop / back']],
     study: [],
   }[state.screen];
@@ -816,8 +820,62 @@ function renderHistory() {
   root.querySelector('.hrow.sel')?.scrollIntoView({ block: 'nearest' });
 }
 
+// ---------- API tokens ----------
+async function loadTokens() {
+  state.tokens = await call('tokens');
+  if (state.screen === 'tokens') renderTokens();
+}
+
+async function createToken(form) {
+  const scopes = [...form.querySelectorAll('input[name=scope]:checked')].map((i) => i.value);
+  try {
+    state.newSecret = await call('token_create', {
+      name: form.querySelector('[name=name]').value,
+      scopes,
+      decks: form.querySelector('[name=decks]').value.split(','),
+      auto: form.querySelector('[name=auto]').checked,
+    });
+  } catch (_) { return; }
+  await loadTokens();
+}
+
+async function revokeToken(id) {
+  try { await call('token_revoke', { id }); } catch (_) { return; }
+  notify('Token revoked');
+  await loadTokens();
+}
+
+function renderTokens() {
+  const root = document.getElementById('screen-tokens');
+  const check = (v, on) => h('label', {}, h('input', { type: 'checkbox', name: 'scope', value: v, checked: on }), v);
+  const form = h('form', { class: 'token-form', onsubmit: (e) => { e.preventDefault(); createToken(e.target); } },
+    h('label', {}, 'Name', h('input', { type: 'text', name: 'name', placeholder: 'e.g. My script' })),
+    h('label', {}, 'Limit to decks (optional, comma-separated)', h('input', { type: 'text', name: 'decks', placeholder: 'All decks' })),
+    h('div', { class: 'checks' }, check('read', true), check('add', false), check('edit', false), check('review', false)),
+    h('div', { class: 'checks' }, h('label', {}, h('input', { type: 'checkbox', name: 'auto' }), 'Apply its changes without review')),
+    h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'submit' }, 'Create token')),
+  );
+  const secret = state.newSecret && h('div', {},
+    h('div', { class: 'muted' }, 'Copy this token now. It is not shown again.'),
+    h('div', { class: 'secret' }, state.newSecret));
+  const rows = state.tokens.map((t) => h('div', { class: 'trow' },
+    h('div', { class: 'muted' }, t.id),
+    h('div', {}, t.name),
+    h('div', { class: 'muted' }, `${t.scopes.join(', ')} · ${t.decks.length ? t.decks.join(', ') : 'all decks'}${t.auto ? ' · no review' : ''}`),
+    h('button', { class: 'btn', onclick: () => revokeToken(t.id) }, 'Revoke'),
+  ));
+  root.replaceChildren(
+    h('div', { class: 'toolbar' }, h('div', { class: 'title' }, 'API tokens')),
+    h('div', { class: 'tokens' },
+      h('div', { class: 'muted' }, 'Tokens let scripts and remote agents use the Nexti API (nexti-server). Their changes arrive as proposals unless you let them apply without review.'),
+      form, secret || h('div'),
+      ...(rows.length ? rows : [h('div', { class: 'muted' }, 'No tokens yet.')])),
+  );
+}
+
 // ---------- keys ----------
 function go(screen) {
+  if (screen === 'tokens') { state.newSecret = null; loadTokens(); }
   state.screen = screen;
   if (screen === 'history') loadHistory();
   if (screen !== 'study') state.notice = state.notice || null;
