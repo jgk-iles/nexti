@@ -194,7 +194,7 @@ function studyTarget() {
 // ---------- rendering ----------
 function render() {
   document.body.classList.toggle('studying', state.screen === 'study');
-  for (const s of ['decks', 'study', 'proposals', 'history', 'tokens', 'sync', 'pair']) {
+  for (const s of ['decks', 'study', 'browse', 'proposals', 'history', 'tokens', 'sync', 'pair']) {
     document.getElementById('screen-' + s).classList.toggle('on', state.screen === s);
   }
   for (const b of document.querySelectorAll('.nav[data-screen]')) {
@@ -210,16 +210,18 @@ function render() {
   if (state.screen === 'history') renderHistory();
   if (state.screen === 'tokens') renderTokens();
   if (state.screen === 'sync') renderSync();
+  if (state.screen === 'browse') renderBrowse();
   renderHints();
 }
 
 function renderHints() {
   const hints = {
-    decks: [['J K', 'move'], ['← →', 'fold'], ['Enter', 'study'], ['P', 'proposals'], ['C', 'pair'], ['Y', 'history'], ['I', 'import'], ['E', 'export'], ['S', 'sync']],
+    decks: [['J K', 'move'], ['← →', 'fold'], ['Enter', 'study'], ['P', 'proposals'], ['C', 'pair'], ['Y', 'history'], ['I', 'import'], ['E', 'export'], ['S', 'sync'], ['B', 'browse']],
     proposals: [['J K', 'move'], ['Enter', 'accept'], ['X', 'reject'], ['Space', 'flip'], ['A', 'accept all'], ['Esc', 'back']],
     history: [['J K', 'move'], ['Z', 'undo'], ['Esc', 'back']],
     tokens: [['Esc', 'back']],
     sync: [['Esc', 'back']],
+    browse: [['J K', 'move'], ['Shift', 'extend'], ['/', 'search'], ['S', 'suspend'], ['M', 'move'], ['T', 'tag'], ['Esc', 'back']],
     pair: [['Enter', 'send'], ['Shift Enter', 'new line'], ['Esc', 'stop / back']],
     study: [],
   }[state.screen];
@@ -885,6 +887,7 @@ function renderTokens() {
 function go(screen) {
   if (screen === 'tokens') { state.newSecret = null; loadTokens(); }
   if (screen === 'sync') loadSync();
+  if (screen === 'browse') loadBrowse();
   state.screen = screen;
   if (screen === 'history') loadHistory();
   if (screen !== 'study') state.notice = state.notice || null;
@@ -913,7 +916,9 @@ function handleKey(e) {
     else if (key === 'r' || key === 'R') { e.preventDefault(); replay(); }
     return;
   }
+  if (state.screen === 'browse' && browseKey(e)) return;
   if (key === 'Escape' && state.screen !== 'decks') { go('decks'); return; }
+  if (key === 'b' && state.screen !== 'browse') { go('browse'); return; }
   if (key === 'p') { go('proposals'); return; }
   if (key === 'c') { go('pair'); return; }
   if (key === 'i') { importPackage(); return; }
