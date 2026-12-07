@@ -353,3 +353,159 @@ fn acp_pairing_agent_proposes_through_nexti_tools() {
     assert!(list.contains("from Test agent"), "{list}");
     assert_eq!(list.matches("Add to").count(), 1, "{list}");
 }
+
+/// An agent works on the note the user is writing: it reads the editor's
+/// draft over MCP and suggests an edit, which waits on the draft for the
+/// user instead of changing it.
+#[test]
+fn mcp_agent_suggests_edits_to_the_note_in_the_editor() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::Stdio;
+
+    let dir = tempfile::tempdir().unwrap();
+    let collection = dir.path().join("collection.nexti");
+    let ok = nexti()
+        .arg("--collection")
+        .arg(&collection)
+        .arg("import")
+        .arg(fixture("sample-modern.apkg"))
+        .output()
+        .unwrap();
+    assert!(ok.status.success());
+    {
+        let mut col = nexti_store::Collection::open(&collection).unwrap();
+        let mut d = col
+            .open_draft(Some("Basic"), Some("Science::Physics"))
+            .unwrap();
+        d.fields.insert("Front".into(), "Unit of force?".into());
+        col.save_draft(d).unwrap();
+    }
+
+    let mut child = nexti()
+        .arg("--collection")
+        .arg(&collection)
+        .args(["mcp", "--agent", "Claude", "--via", "acp"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let mut call = |id: u32, method: &str, params: serde_json::Value| {
+        let msg = serde_json::json!({"jsonrpc":"2.0","id":id,"method":method,"params":params});
+        writeln!(stdin, "{msg}").unwrap();
+        stdin.flush().unwrap();
+        let mut line = String::new();
+        stdout.read_line(&mut line).unwrap();
+        serde_json::from_str::<serde_json::Value>(&line).unwrap()
+    };
+    call(
+        1,
+        "initialize",
+        serde_json::json!({"protocolVersion":"2025-06-18","capabilities":{},
+            "clientInfo":{"name":"t","version":"1"}}),
+    );
+    let tool = |res: serde_json::Value| -> serde_json::Value {
+        let text = res["result"]["content"][0]["text"].as_str().unwrap();
+        serde_json::from_str(text).unwrap_or(serde_json::Value::String(text.into()))
+    };
+    let note = tool(call(
+        2,
+        "tools/call",
+        serde_json::json!({"name":"get_editor_note","arguments":{}}),
+    ));
+    assert_eq!(note["open"], true, "{note}");
+    assert_eq!(note["deck"], "Science::Physics");
+    assert_eq!(note["fields"][0]["value"], "Unit of force?");
+
+    let out = tool(call(
+        3,
+        "tools/call",
+        serde_json::json!({"name":"suggest_editor_edit","arguments":{
+            "fields":{"Back":"The newton (N)"},"tags":["physics"],"reason":"Filled the back"}}),
+    ));
+    assert_eq!(out["status"], "suggested", "{out}");
+    let bad = call(
+        4,
+        "tools/call",
+        serde_json::json!({"name":"suggest_editor_edit","arguments":{"fields":{"Nope":"x"}}}),
+    );
+    assert_eq!(bad["result"]["isError"], true, "{bad}");
+    child.kill().ok();
+    child.wait().ok();
+
+    let col = nexti_store::Collection::open(&collection).unwrap();
+    assert_eq!(col.draft().unwrap().unwrap().fields["Back"], "");
+    let s = col.draft_suggestions().unwrap();
+    assert_eq!(s.len(), 1);
+    assert_eq!(s[0].fields["Back"], "The newton (N)");
+    assert_eq!(s[0].comment, "Filled the back");
+    assert!(matches!(&s[0].actor, nexti_core::Actor::Agent { name, .. } if name == "Claude"));
+}
+
+/// Pairing from the Add screen: the message carries a note that the user is
+/// writing a note, and the agent suggests edits to that draft over MCP. The
+/// suggestion waits on the draft; nothing is proposed or added.
+#[test]
+fn acp_pairing_agent_suggests_edits_to_the_draft() {
+    use nexti_acp::{AgentSpec, Event, NextiTools, Pairing};
+    use std::time::Duration;
+
+    let dir = tempfile::tempdir().unwrap();
+    let collection = dir.path().join("collection.nexti");
+    let ok = nexti()
+        .arg("--collection")
+        .arg(&collection)
+        .arg("import")
+        .arg(fixture("sample-modern.apkg"))
+        .output()
+        .unwrap();
+    assert!(ok.status.success());
+    {
+        let mut col = nexti_store::Collection::open(&collection).unwrap();
+        let mut d = col.open_draft(Some("Basic"), None).unwrap();
+        d.fields
+            .insert("Front".into(), "Powerhouse of the cell?".into());
+        col.save_draft(d).unwrap();
+    }
+
+    let bin = env!("CARGO_BIN_EXE_nexti");
+    let spec = AgentSpec {
+        name: "Test agent".into(),
+        command: bin.into(),
+        args: vec!["acp-test-agent".into()],
+        env: vec![],
+    };
+    let tools = NextiTools {
+        command: bin.into(),
+        collection: collection.clone(),
+    };
+    let (pairing, rx) = Pairing::start(&spec, dir.path(), Some(&tools)).unwrap();
+    let next = || rx.recv_timeout(Duration::from_secs(30)).expect("event");
+    assert!(matches!(next(), Event::Ready { .. }));
+
+    pairing.prompt_with_context(
+        "Fill in the rest",
+        Some("[Nexti: the user is writing a note in the Add screen.]"),
+    );
+    let mut text = String::new();
+    loop {
+        match next() {
+            Event::Text(t) => text.push_str(&t),
+            Event::Permission(req) => pairing.answer_permission(req.id, Some("allow")),
+            Event::TurnEnded(_) => break,
+            _ => {}
+        }
+    }
+    // Nexti's tool preamble, the screen context, then the user's words.
+    assert!(text.contains("context blocks: 2"), "{text}");
+    assert!(text.contains("\"status\": \"suggested\""), "{text}");
+    drop(pairing);
+
+    let col = nexti_store::Collection::open(&collection).unwrap();
+    let s = col.draft_suggestions().unwrap();
+    assert_eq!(s.len(), 1);
+    assert_eq!(s[0].fields["Back"], "Back from the test agent");
+    assert_eq!(col.draft().unwrap().unwrap().fields["Back"], "");
+    assert_eq!(col.proposal_count().unwrap(), 0);
+}

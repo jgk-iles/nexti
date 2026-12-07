@@ -5,12 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Nexti</title>
 <link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="editor.css">
 <link rel="stylesheet" href="occlusion.css">
 <script src="app.js" defer></script>
 <script src="occlusion.js" defer></script>
 <script src="sync.js" defer></script>
 <script src="browse.js" defer></script>
 <script src="agents.js" defer></script>
+<script src="editor.js" defer></script>
 </head>
 <body>
 <div id="app">
@@ -18,6 +20,8 @@
     <div class="brand"><div class="logo" aria-hidden="true">N</div><div>Nexti</div></div>
     <button class="nav" data-screen="decks">
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"></rect><path d="M3 10h18"></path></svg>Decks</button>
+    <button class="nav" data-screen="add">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>Add</button>
     <button class="nav" data-screen="browse">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"></circle><path d="M20 20l-4.5-4.5"></path></svg>Browse</button>
     <button class="nav" data-screen="proposals">
@@ -41,6 +45,7 @@
   <main id="main">
     <section id="screen-decks" class="screen"></section>
     <section id="screen-study" class="screen study"></section>
+    <section id="screen-add" class="screen add"></section>
     <section id="screen-browse" class="screen browse"></section>
     <section id="screen-proposals" class="screen"></section>
     <section id="screen-history" class="screen"></section>

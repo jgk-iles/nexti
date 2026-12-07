@@ -195,7 +195,7 @@ function studyTarget() {
 // ---------- rendering ----------
 function render() {
   document.body.classList.toggle('studying', state.screen === 'study');
-  for (const s of ['decks', 'study', 'browse', 'proposals', 'history', 'tokens', 'sync', 'agents', 'pair']) {
+  for (const s of ['decks', 'study', 'add', 'browse', 'proposals', 'history', 'tokens', 'sync', 'agents', 'pair']) {
     document.getElementById('screen-' + s).classList.toggle('on', state.screen === s);
   }
   for (const b of document.querySelectorAll('.nav[data-screen]')) {
@@ -208,6 +208,7 @@ function render() {
   if (state.screen === 'decks') renderDecks();
   if (state.screen === 'proposals') renderProposals();
   if (state.screen === 'pair') renderPair();
+  if (state.screen === 'add') renderAdd();
   if (state.screen === 'history') renderHistory();
   if (state.screen === 'tokens') renderTokens();
   if (state.screen === 'sync') renderSync();
@@ -218,7 +219,8 @@ function render() {
 
 function renderHints() {
   const hints = {
-    decks: [['J K', 'move'], ['← →', 'fold'], ['Enter', 'study'], ['P', 'proposals'], ['C', 'pair'], ['Y', 'history'], ['I', 'import'], ['E', 'export'], ['S', 'sync'], ['B', 'browse']],
+    decks: [['J K', 'move'], ['← →', 'fold'], ['Enter', 'study'], ['A', 'add'], ['B', 'browse'], ['P', 'proposals'], ['C', 'pair'], ['Y', 'history'], ['I', 'import'], ['E', 'export'], ['S', 'sync']],
+    add: [['Ctrl Enter', 'add'], ['Tab', 'accept suggestion'], ['Esc', 'dismiss / back']],
     proposals: [['J K', 'move'], ['Enter', 'accept'], ['X', 'reject'], ['Space', 'flip'], ['A', 'accept all'], ['Esc', 'back']],
     history: [['J K', 'move'], ['Z', 'undo'], ['Esc', 'back']],
     tokens: [['Esc', 'back']],
@@ -917,6 +919,13 @@ function renderTokens() {
 }
 
 // ---------- keys ----------
+async function openAdd() {
+  state.screen = 'add';
+  render();
+  await openEditor(); // editor.js
+  focusFirstEmpty();
+}
+
 function go(screen) {
   if (screen === 'tokens') { state.newSecret = null; loadTokens(); }
   if (screen === 'sync') loadSync();
@@ -931,6 +940,10 @@ function go(screen) {
 function handleKey(e) {
   const typing = e.target && e.target.closest && e.target.closest('textarea,input');
   const key = e.key;
+  if (state.screen === 'add') {
+    editorKey(e);
+    return;
+  }
   if (state.screen === 'pair') {
     if (key === 'Escape') {
       if (state.pair?.busy) call('pair_cancel');
@@ -954,6 +967,7 @@ function handleKey(e) {
   if (key === 'Escape' && state.screen !== 'decks') { go('decks'); return; }
   if (key === 'b' && state.screen !== 'browse') { go('browse'); return; }
   if (key === 'p') { go('proposals'); return; }
+  if (key === 'a' && state.screen !== 'proposals') { e.preventDefault(); openAdd(); return; }
   if (key === 'c') { go('pair'); return; }
   if (key === 'i') { importPackage(); return; }
   if (key === 'e' && state.screen === 'decks') { exportPackage(); return; }
@@ -1012,7 +1026,7 @@ async function start() {
   loadFonts(cfg.resource_base);
   window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => { sendCard(); sendPreview(); });
   for (const b of document.querySelectorAll('.nav[data-screen]')) {
-    b.addEventListener('click', () => go(b.dataset.screen));
+    b.addEventListener('click', () => (b.dataset.screen === 'add' ? openAdd() : go(b.dataset.screen)));
   }
   state.agents = await call('pair_agents');
   state.pair = await call('pair_state');
@@ -1021,6 +1035,7 @@ async function start() {
     state.pair = e.payload;
     renderAgentStatus();
     if (state.screen === 'pair') renderPair();
+    if (state.screen === 'add') renderAddPanel();
     // An agent session finishing a turn may have proposed something.
     if (before?.busy && !e.payload.busy) poll();
   });

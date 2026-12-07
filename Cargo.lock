@@ -4602,6 +4602,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "time",
+ "uuid",
 ]
 
 [[package]]

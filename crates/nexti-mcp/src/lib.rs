@@ -47,7 +47,10 @@ they turned on Auto mode for you. Tell the user when proposals are waiting. Cloz
 {{c1::answer}} or {{c1::answer::hint}}; math is \\(inline\\) or \\[display\\] LaTeX. \
 To quiz the user: review_next shows a card's question; let the user answer; review_reveal shows the back; \
 (pass their answer as typed to have type-in cards marked for you) judge their answer, suggest a rating (1 Again, 2 Hard, 3 Good, 4 Easy) and record it with review_answer once they agree. \
-FSRS schedules the card. Resources: nexti://schema, nexti://search-syntax, nexti://stats, nexti://decks.";
+FSRS schedules the card. \
+When the user is writing a note in Nexti's Add screen, work on that note with them: read it \
+with get_editor_note and propose changes with suggest_editor_edit (they appear on the fields \
+for the user to accept); don't call add_notes for the note they are writing. Resources: nexti://schema, nexti://search-syntax, nexti://stats, nexti://decks.";
 
 /// Where the collection is and who is calling.
 pub enum Access {
@@ -168,6 +171,19 @@ pub struct AddNotesArgs {
     pub dry_run: bool,
     /// Optional key so a retried call is not proposed twice.
     pub idempotency_key: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct SuggestEditArgs {
+    /// New values for fields of the note in the editor, by field name (from
+    /// get_editor_note). HTML is allowed. Fields left out are untouched.
+    #[serde(default)]
+    pub fields: BTreeMap<String, String>,
+    /// If given, replaces the note's tags.
+    pub tags: Option<Vec<String>>,
+    /// One short sentence on why, shown to the user beside the suggestion.
+    #[serde(default)]
+    pub reason: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -716,6 +732,72 @@ impl NextiMcp {
         let col = &mut *guard;
         let set = col.undo_change_set(&ids, who.actor.clone()).map_err(err)?;
         submit(col, &who, set.ops, false, None)
+    }
+
+    #[tool(
+        description = "Read the note the user is writing in Nexti's Add screen: note type, deck, fields in order, tags, how many cards it would make, likely duplicates, and your suggestions still waiting for the user. Returns open: false when no note is open."
+    )]
+    async fn get_editor_note(&self, ctx: RequestContext<RoleServer>) -> Result<String, String> {
+        let (shared, who) = self.session(&ctx)?;
+        let guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+        let col = &*guard;
+        who.need(Scope::Read)?;
+        let Some(v) = col.draft_view().map_err(err)? else {
+            return json(&serde_json::json!({
+                "open": false,
+                "next": "The user has no note open. Use add_notes to propose new notes instead."
+            }));
+        };
+        if !who.sees_deck(&v.draft.deck) {
+            return Err("the note in the editor is in a deck this token can't see".into());
+        }
+        json(&serde_json::json!({
+            "open": true,
+            "note_type": v.draft.note_type,
+            "cloze": v.cloze,
+            "deck": v.draft.deck,
+            "editing_existing_note": v.draft.editing.map(|id| id.0.to_string()),
+            "fields": v.fields.iter().map(|f| serde_json::json!({
+                "name": f.name, "value": f.value, "sticky": f.sticky,
+            })).collect::<Vec<_>>(),
+            "tags": v.draft.tags,
+            "cards": v.cards,
+            "duplicate_note_ids": v.duplicates.iter().map(|id| id.0.to_string()).collect::<Vec<_>>(),
+            "pending_suggestions": v.suggestions.iter().map(|s| serde_json::json!({
+                "from": actor_name(&s.actor), "fields": s.fields, "tags": s.tags, "reason": s.comment,
+            })).collect::<Vec<_>>(),
+        }))
+    }
+
+    #[tool(
+        description = "Suggest changes to the note the user is writing in Nexti's Add screen. Each changed field shows on that field for the user to accept or dismiss (written straight in if they enabled Auto mode for you). A new suggestion replaces your earlier one for the same fields. Use this, not add_notes, for the note in the editor."
+    )]
+    async fn suggest_editor_edit(
+        &self,
+        Parameters(a): Parameters<SuggestEditArgs>,
+        ctx: RequestContext<RoleServer>,
+    ) -> Result<String, String> {
+        if a.fields.is_empty() && a.tags.is_none() {
+            return Err("nothing to suggest: give fields and/or tags".into());
+        }
+        let (shared, who) = self.session(&ctx)?;
+        let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+        let col = &mut *guard;
+        who.need(Scope::Add)?;
+        if let Some(d) = col.draft().map_err(err)?
+            && !who.sees_deck(&d.deck)
+        {
+            return Err("the note in the editor is in a deck this token can't see".into());
+        }
+        let out = col
+            .suggest_draft(who.actor.clone(), a.fields, a.tags, a.reason)
+            .map_err(err)?;
+        let next = if out.status == "applied" {
+            "Written into the note (Auto mode is on for you)."
+        } else {
+            "Shown on the note; the user accepts or dismisses it."
+        };
+        json(&serde_json::json!({ "status": out.status, "next": next }))
     }
 
     #[tool(description = "List changes waiting for the user's review.")]

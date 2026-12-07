@@ -21,6 +21,7 @@ anyhow.workspace = true
 directories.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+uuid.workspace = true
 time = { workspace = true, features = ["local-offset"] }
 tauri = { version = "2.13", features = [] }
 tauri-plugin-dialog = "2.9"

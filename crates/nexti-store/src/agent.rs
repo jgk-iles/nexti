@@ -732,7 +732,7 @@ impl Collection {
             .collect())
     }
 
-    fn note_type_by_name(&self, name: &str) -> AgentResult<NoteType> {
+    pub(crate) fn note_type_by_name(&self, name: &str) -> AgentResult<NoteType> {
         let all = self.store.note_types()?;
         let names: Vec<String> = all.iter().map(|n| n.name.clone()).collect();
         all.into_iter()
