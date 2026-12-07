@@ -1,0 +1,30 @@
+[package]
+name = "nexti-tauri"
+description = "Nexti desktop app on Tauri v2 (spike). Lives beside the GPUI app, on the same core and collection."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2.8", features = [] }
+
+[dependencies]
+nexti-core.workspace = true
+nexti-store.workspace = true
+nexti-import.workspace = true
+nexti-acp.workspace = true
+anyhow.workspace = true
+directories.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+time = { workspace = true, features = ["local-offset"] }
+tauri = { version = "2.13", features = [] }
+tauri-plugin-dialog = "2.9"
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+
+[[bin]]
+name = "nexti-tauri"
+path = "src/main.rs"

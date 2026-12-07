@@ -1,8 +1,9 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-# The desktop app needs GPU/windowing system libraries; build it explicitly
-# with `cargo run -p nexti-desktop`. Everything else builds headless.
+# The desktop apps need GPU/windowing system libraries; build them explicitly
+# with `cargo run -p nexti-desktop` (GPUI) or `cargo run -p nexti-tauri`
+# (Tauri spike). Everything else builds headless.
 default-members = [
     "crates/nexti-core",
     "crates/nexti-store",

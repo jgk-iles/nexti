@@ -29,3 +29,17 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo check -p nexti-desktop
+      - run: cargo check -p nexti-tauri
+
+  tauri-linux:
+    name: tauri spike (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev librsvg2-dev
+      - run: cargo clippy -p nexti-tauri --all-targets -- -D warnings
+      - run: cargo test -p nexti-tauri
