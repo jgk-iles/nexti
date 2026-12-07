@@ -5,7 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Nexti</title>
 <link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="editor.css">
 <script src="app.js" defer></script>
+<script src="editor.js" defer></script>
 </head>
 <body>
 <div id="app">
@@ -13,6 +15,8 @@
     <div class="brand"><div class="logo" aria-hidden="true">N</div><div>Nexti</div></div>
     <button class="nav" data-screen="decks">
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"></rect><path d="M3 10h18"></path></svg>Decks</button>
+    <button class="nav" data-screen="add">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>Add</button>
     <button class="nav" data-screen="proposals">
       <span class="nav-label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.5 5.5L20 9l-4 4 1 6-5-3-5 3 1-6-4-4 5.5-.5z"></path></svg>Proposals</span>
       <span class="pill" id="proposal-count" hidden></span></button>
@@ -28,6 +32,7 @@
   <main id="main">
     <section id="screen-decks" class="screen"></section>
     <section id="screen-study" class="screen study"></section>
+    <section id="screen-add" class="screen add"></section>
     <section id="screen-proposals" class="screen"></section>
     <section id="screen-pair" class="screen pair"></section>
     <footer id="hints"></footer>

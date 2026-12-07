@@ -157,7 +157,44 @@ pub fn run() {
                     }
                 }
                 let mut status = if allowed { "completed" } else { "failed" };
-                if allowed && text.contains("card") {
+                let in_editor = msg["params"]["prompt"].as_array().is_some_and(|b| {
+                    b.iter()
+                        .rev()
+                        .skip(1)
+                        .any(|b| b["text"].as_str().is_some_and(|t| t.contains("Add screen")))
+                });
+                if allowed && in_editor {
+                    // Fill the empty fields of the note being written.
+                    let result = mcp_servers
+                        .first()
+                        .ok_or("no MCP server".to_owned())
+                        .and_then(|s| {
+                            let note = mcp_call(s, "get_editor_note", json!({}))?;
+                            let note: Value =
+                                serde_json::from_str(&note).map_err(|e| e.to_string())?;
+                            let fields: serde_json::Map<String, Value> = note["fields"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter(|f| f["value"] == "")
+                                .filter_map(|f| f["name"].as_str())
+                                .map(|n| (n.to_owned(), json!(format!("{n} from the test agent"))))
+                                .collect();
+                            mcp_call(
+                                s,
+                                "suggest_editor_edit",
+                                json!({"fields": fields, "tags": ["test-agent"],
+                                    "reason": "Filled the empty fields"}),
+                            )
+                        });
+                    match result {
+                        Ok(r) => say(&session, &format!(" Suggested: {r}")),
+                        Err(e) => {
+                            status = "failed";
+                            say(&session, &format!(" Could not suggest: {e}"));
+                        }
+                    }
+                } else if allowed && text.contains("card") {
                     let result = mcp_servers
                         .first()
                         .ok_or("no MCP server".to_owned())

@@ -10,6 +10,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+mod editor;
 mod markdown;
 mod pair;
 mod protocol;
@@ -85,6 +86,14 @@ fn main() -> Result<()> {
             commands::decide,
             commands::import,
             commands::data_version,
+            editor::editor_choices,
+            editor::editor_open,
+            editor::editor_state,
+            editor::editor_save,
+            editor::editor_resolve,
+            editor::editor_add,
+            editor::editor_clear,
+            editor::editor_preview,
             pair::pair_agents,
             pair::pair_state,
             pair::pair_start,

@@ -381,3 +381,70 @@ fn mcp_agent_suggests_edits_to_the_note_in_the_editor() {
     assert_eq!(s[0].comment, "Filled the back");
     assert!(matches!(&s[0].actor, nexti_core::Actor::Agent { name, .. } if name == "Claude"));
 }
+
+/// Pairing from the Add screen: the message carries a note that the user is
+/// writing a note, and the agent suggests edits to that draft over MCP. The
+/// suggestion waits on the draft; nothing is proposed or added.
+#[test]
+fn acp_pairing_agent_suggests_edits_to_the_draft() {
+    use nexti_acp::{AgentSpec, Event, NextiTools, Pairing};
+    use std::time::Duration;
+
+    let dir = tempfile::tempdir().unwrap();
+    let collection = dir.path().join("collection.nexti");
+    let ok = nexti()
+        .arg("--collection")
+        .arg(&collection)
+        .arg("import")
+        .arg(fixture("sample-modern.apkg"))
+        .output()
+        .unwrap();
+    assert!(ok.status.success());
+    {
+        let mut col = nexti_store::Collection::open(&collection).unwrap();
+        let mut d = col.open_draft(Some("Basic"), None).unwrap();
+        d.fields
+            .insert("Front".into(), "Powerhouse of the cell?".into());
+        col.save_draft(d).unwrap();
+    }
+
+    let bin = env!("CARGO_BIN_EXE_nexti");
+    let spec = AgentSpec {
+        name: "Test agent".into(),
+        command: bin.into(),
+        args: vec!["acp-test-agent".into()],
+        env: vec![],
+    };
+    let tools = NextiTools {
+        command: bin.into(),
+        collection: collection.clone(),
+    };
+    let (pairing, rx) = Pairing::start(&spec, dir.path(), Some(&tools)).unwrap();
+    let next = || rx.recv_timeout(Duration::from_secs(30)).expect("event");
+    assert!(matches!(next(), Event::Ready { .. }));
+
+    pairing.prompt_with_context(
+        "Fill in the rest",
+        Some("[Nexti: the user is writing a note in the Add screen.]"),
+    );
+    let mut text = String::new();
+    loop {
+        match next() {
+            Event::Text(t) => text.push_str(&t),
+            Event::Permission(req) => pairing.answer_permission(req.id, Some("allow")),
+            Event::TurnEnded(_) => break,
+            _ => {}
+        }
+    }
+    // Nexti's tool preamble, the screen context, then the user's words.
+    assert!(text.contains("context blocks: 2"), "{text}");
+    assert!(text.contains("\"status\": \"suggested\""), "{text}");
+    drop(pairing);
+
+    let col = nexti_store::Collection::open(&collection).unwrap();
+    let s = col.draft_suggestions().unwrap();
+    assert_eq!(s.len(), 1);
+    assert_eq!(s[0].fields["Back"], "Back from the test agent");
+    assert_eq!(col.draft().unwrap().unwrap().fields["Back"], "");
+    assert_eq!(col.proposal_count().unwrap(), 0);
+}

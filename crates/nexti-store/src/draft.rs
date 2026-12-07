@@ -133,12 +133,23 @@ impl Collection {
             return Err(invalid(format!("no deck named {:?}", draft.deck)));
         }
         let previous = self.draft()?;
-        let mut leftovers: Vec<String> = draft
+        // Values whose field this note type lacks, in the order the previous
+        // note type had them (fields are stored by name, so unordered).
+        let old_order: Vec<String> = match &previous {
+            Some(p) if p.note_type != draft.note_type => self
+                .note_type_by_name(&p.note_type)
+                .map(|t| t.fields.into_iter().map(|f| f.name).collect())
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        let rank = |k: &str| old_order.iter().position(|n| n == k).unwrap_or(usize::MAX);
+        let mut orphans: Vec<(&String, &String)> = draft
             .fields
             .iter()
             .filter(|(k, v)| !nt.fields.iter().any(|f| &f.name == *k) && !v.is_empty())
-            .map(|(_, v)| v.clone())
             .collect();
+        orphans.sort_by_key(|(k, _)| rank(k));
+        let mut leftovers: Vec<String> = orphans.into_iter().map(|(_, v)| v.clone()).collect();
         leftovers.reverse();
         let mut fields = BTreeMap::new();
         for f in &nt.fields {
@@ -530,6 +541,39 @@ mod tests {
         d.fields.insert("Front".into(), "<b>猫</b>".into());
         col.save_draft(d).unwrap();
         assert_eq!(col.draft_view().unwrap().unwrap().duplicates, [notes[0].id]);
+    }
+
+    #[test]
+    fn switching_to_cloze_carries_fields_over_in_order() {
+        let mut col = collection();
+        let tx = col.store_mut().begin().unwrap();
+        tx.insert_note_type(&NoteType {
+            id: NoteTypeId::new(),
+            name: "Cloze".into(),
+            kind: NoteTypeKind::Cloze,
+            fields: vec![FieldDef::named("Text"), FieldDef::named("Back Extra")],
+            templates: vec![CardTemplate {
+                name: "Cloze".into(),
+                front: "{{cloze:Text}}".into(),
+                back: "{{cloze:Text}}<br>{{Back Extra}}".into(),
+                browser_front: String::new(),
+                browser_back: String::new(),
+                target_deck: None,
+            }],
+            css: String::new(),
+            sort_field: 0,
+            latex: LatexConfig::default(),
+        })
+        .unwrap();
+        tx.commit().unwrap();
+        let mut d = col.open_draft(Some("Basic"), None).unwrap();
+        d.fields = map(&[("Front", "{{c1::Paris}} is in France"), ("Back", "capital")]);
+        let mut d = col.save_draft(d).unwrap();
+        d.note_type = "Cloze".into();
+        let d = col.save_draft(d).unwrap();
+        assert_eq!(d.fields["Text"], "{{c1::Paris}} is in France");
+        assert_eq!(d.fields["Back Extra"], "capital");
+        assert!(col.draft_view().unwrap().unwrap().cloze);
     }
 
     #[test]

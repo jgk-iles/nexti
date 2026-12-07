@@ -261,14 +261,16 @@ fn forward(app: AppHandle, rx: Receiver<Event>, generation: u64) {
 }
 
 #[tauri::command]
-pub fn pair_send(app: AppHandle, state: State<AppState>, text: String) {
+pub fn pair_send(app: AppHandle, state: State<AppState>, text: String, context: Option<String>) {
     let mut pair = state.pair.lock().unwrap();
     let text = text.trim().to_owned();
     if text.is_empty() || pair.busy || !pair.ready {
         return;
     }
     if let Some(s) = &pair.session {
-        s.prompt(&text);
+        // Where the user is (e.g. writing a note in the Add screen) goes to
+        // the agent with the message, but not into the transcript.
+        s.prompt_with_context(&text, context.as_deref().filter(|c| !c.is_empty()));
         pair.entries.push(Entry::User(text));
         pair.busy = true;
         emit(&app, &pair);

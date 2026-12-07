@@ -325,6 +325,13 @@ impl Pairing {
     /// Send the user's message. The reply streams back as events, ending
     /// with [`Event::TurnEnded`].
     pub fn prompt(&self, text: &str) {
+        self.prompt_with_context(text, None);
+    }
+
+    /// Send the user's message with a note on where they are in the app
+    /// (e.g. writing a note in the Add screen), as its own block before
+    /// their words.
+    pub fn prompt_with_context(&self, text: &str, context: Option<&str>) {
         let Some(session) = self.shared.session.lock().unwrap().clone() else {
             self.shared
                 .emit(Event::Error("The agent isn't ready yet.".into()));
@@ -333,6 +340,9 @@ impl Pairing {
         let mut blocks = Vec::new();
         if let Some(pre) = self.preamble.lock().unwrap().take() {
             blocks.push(acp::ContentBlock::Text(acp::TextContent::new(pre)));
+        }
+        if let Some(c) = context {
+            blocks.push(acp::ContentBlock::Text(acp::TextContent::new(c)));
         }
         blocks.push(acp::ContentBlock::Text(acp::TextContent::new(text)));
         let req = acp::PromptRequest::new(acp::SessionId::new(session), blocks);

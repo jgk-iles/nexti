@@ -11,6 +11,14 @@ within a couple of seconds.
   focus" tokens and bundled fonts as the GPUI app.
 - **Cards**: a sandboxed iframe (`allow-scripts`, no same-origin) loaded from
   the private `nexti://` scheme, with a CSP that blocks all network access.
+- **Add screen** (`ui/editor.js`, `src/editor.rs`): write a note with live
+  preview while your paired agent works on it beside you. The note is a draft
+  kept in the collection (`nexti_store` `draft.rs`), so the agent reads it with
+  the `get_editor_note` MCP tool and changes it with `suggest_editor_edit`.
+  Its edits show on the fields until you accept (`Tab`) or dismiss (`Esc`)
+  them; with Auto mode on they go straight in. `A` opens it, `Ctrl+Enter`
+  adds, `Ctrl+Shift+C` makes a cloze, `Ctrl+P` flips the preview, `Ctrl+J`
+  opens the agent panel. Deck, note type, tags and sticky fields carry over.
 - **Pairing chat**: agent replies are rendered from markdown in Rust
   (`pulldown-cmark`); raw HTML from the agent is shown as text.
 

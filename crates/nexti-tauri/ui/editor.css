@@ -1,0 +1,87 @@
+/* The Add screen: fields and preview on the left, the agent on the right.
+   Uses the "Quiet focus" tokens from app.css. */
+
+.screen.add { padding: 0; gap: 0; flex-direction: row; overflow: hidden; }
+.ed-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 18px; padding: 24px 32px 16px; overflow: hidden; }
+.ed-main > .empty { margin-top: 8px; }
+.ed-label { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 500; color: var(--muted); }
+.ed-select {
+  height: 34px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface);
+  color: var(--text); font: 500 13px Inter, system-ui, sans-serif; max-width: 240px;
+}
+.ed-status { font-size: 12px; color: var(--subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.ed-main .toolbar { flex-wrap: wrap; row-gap: 8px; }
+.ed-body { flex: 1; min-height: 0; display: flex; gap: 24px; }
+.ed-col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; padding: 2px; }
+.ed-fields { display: flex; flex-direction: column; gap: 14px; }
+.ed-field { display: flex; flex-direction: column; gap: 6px; }
+.ed-name { font-size: 12px; font-weight: 500; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+.ed-hint { font-weight: 400; color: var(--subtle); }
+.ed-input, .ed-tags {
+  min-height: 46px; padding: 11px 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface);
+  color: var(--text); font: 400 15px/1.5 Inter, system-ui, sans-serif; outline: none;
+  user-select: text; -webkit-user-select: text; cursor: text; overflow-wrap: anywhere;
+  transition: border-color 120ms;
+}
+.ed-tags { min-height: 40px; padding: 8px 12px; font-size: 13px; }
+.ed-input:focus, .ed-tags:focus { border-color: var(--accent); }
+.ed-input img { max-width: 100%; max-height: 160px; border-radius: 6px; }
+.ed-field.suggested .ed-input, .ed-field.suggested .ed-tags { border-color: var(--accent); border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+
+.ed-suggest {
+  margin-top: -7px; border: 1px solid var(--accent); border-top: 0; border-radius: 0 0 10px 10px;
+  background: var(--accent-soft); overflow: hidden;
+}
+.ed-diff { padding: 10px 14px; display: flex; flex-direction: column; gap: 4px; font-size: 14px; user-select: text; -webkit-user-select: text; }
+.ed-was { color: var(--subtle); text-decoration: line-through; }
+.ed-now { color: var(--text); }
+.ed-suggest-bar { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 14px; border-top: 1px solid var(--line); background: var(--surface); }
+.ed-reason { flex: 1; min-width: 0; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.btn.small { height: 28px; padding: 0 10px; border-radius: 8px; font-size: 12px; gap: 6px; }
+
+.ed-dup { padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--learning) 12%, transparent); color: var(--learning); font-size: 13px; }
+.ed-actions { display: flex; align-items: center; gap: 10px; flex: none; }
+.ed-keys { font-size: 12px; color: var(--subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.ed-preview { width: 300px; flex: none; display: flex; flex-direction: column; gap: 10px; }
+.ed-preview-head { display: flex; align-items: center; gap: 6px; }
+.ed-tabs { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.chip {
+  height: 26px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface);
+  color: var(--text); font-size: 12px; transition: background 120ms;
+}
+.chip:hover { background: var(--raised); }
+.chip.on { background: var(--raised); border-color: var(--faint); }
+.chip:disabled { opacity: .5; }
+.ed-card { height: 300px; border-radius: 14px; background: var(--surface); overflow: hidden; display: flex; }
+.ed-card iframe { border: 0; width: 100%; height: 100%; background: var(--surface); }
+.ed-note { font-size: 12px; color: var(--subtle); }
+
+.ed-panel {
+  width: 360px; flex: none; display: flex; flex-direction: column; background: var(--sidebar);
+  border-left: 1px solid var(--sidebar-line); min-height: 0;
+}
+.ed-panel-head { display: flex; align-items: center; gap: 8px; padding: 18px 18px 14px; border-bottom: 1px solid var(--sidebar-line); font-size: 14px; }
+.ed-panel-head b { font-weight: 600; }
+.ed-panel .dot.on { background: var(--due); }
+.ed-chat { padding: 16px 18px; gap: 12px; font-size: 14px; }
+.ed-chat .msg.user { max-width: 280px; }
+.ed-intro { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; color: var(--muted); }
+.ed-intro p { margin: 0; }
+.ed-quick { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 18px 10px; }
+.ed-panel .composer { padding: 12px 14px; border-top: 1px solid var(--sidebar-line); }
+.ed-panel .composer textarea { min-height: 40px; padding: 9px 12px; border-radius: 10px; }
+
+/* Narrower windows: the preview goes under the fields, and the agent
+   panel narrows. */
+@media (max-width: 1360px) {
+  .ed-body { flex-direction: column; overflow-y: auto; gap: 18px; }
+  .ed-col { flex: none; overflow: visible; }
+  .ed-preview { width: auto; }
+  .ed-card { height: 220px; flex: none; }
+  .ed-panel { width: 320px; }
+  .ed-main { padding: 20px 24px 14px; }
+}
+@media (max-width: 960px) {
+  .ed-keys { display: none; }
+}
