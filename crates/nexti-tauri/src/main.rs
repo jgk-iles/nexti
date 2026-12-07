@@ -9,6 +9,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod browse;
 mod commands;
 mod markdown;
 mod occlusion;
@@ -105,6 +106,11 @@ fn main() -> Result<()> {
             occlusion::occlusion_field,
             occlusion::occlusion_note_type,
             occlusion::media_add,
+            browse::browse,
+            browse::browse_note,
+            browse::browse_suspend,
+            browse::browse_move,
+            browse::browse_tags,
             sync::sync_status,
             sync::sync_connect,
             sync::sync_now,

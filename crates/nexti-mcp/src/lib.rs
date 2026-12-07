@@ -163,6 +163,18 @@ pub struct UpdateNoteArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+pub struct ChangeTagsArgs {
+    /// Note ids, from search_notes.
+    pub notes: Vec<String>,
+    /// Tags to add.
+    #[serde(default)]
+    pub add: Vec<String>,
+    /// Tags to remove (case is ignored).
+    #[serde(default)]
+    pub remove: Vec<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 pub struct PreviewArgs {
     pub note_type: String,
     pub fields: BTreeMap<String, String>,
@@ -512,6 +524,31 @@ impl NextiMcp {
         let col = &mut *guard;
         let id = NoteId(parse_id(&a.id)?);
         let ops = col.update_note_ops(id, &a.fields, a.tags).map_err(err)?;
+        submit(col, &who, ops, false, None)
+    }
+
+    #[tool(
+        description = "Add and/or remove tags on many notes at once. Creates one proposal the user accepts (or applies at once in Auto mode)."
+    )]
+    async fn change_tags(
+        &self,
+        Parameters(a): Parameters<ChangeTagsArgs>,
+        ctx: RequestContext<RoleServer>,
+    ) -> Result<String, String> {
+        let (shared, who) = self.session(&ctx)?;
+        let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+        let col = &mut *guard;
+        let notes = a
+            .notes
+            .iter()
+            .map(|n| parse_id(n).map(NoteId))
+            .collect::<Result<Vec<_>, _>>()?;
+        let ops = col
+            .change_tags_ops(&notes, &a.add, &a.remove)
+            .map_err(err)?;
+        if ops.is_empty() {
+            return Ok("Nothing to change: those notes already have those tags.".into());
+        }
         submit(col, &who, ops, false, None)
     }
 

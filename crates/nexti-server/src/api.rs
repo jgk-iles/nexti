@@ -608,6 +608,39 @@ async fn edit_note(
     submit(&mut col, &auth.0, ops, body.mode, None)
 }
 
+#[derive(Deserialize, ToSchema)]
+pub struct ChangeTags {
+    /// Note ids.
+    notes: Vec<String>,
+    /// Tags to add.
+    #[serde(default)]
+    add: Vec<String>,
+    /// Tags to remove (case is ignored).
+    #[serde(default)]
+    remove: Vec<String>,
+    #[serde(default)]
+    mode: Mode,
+}
+
+#[utoipa::path(post, path = "/v1/notes/tags", tag = "notes", security(("token" = [])),
+    request_body = ChangeTags, responses((status = 200, body = WriteOut), (status = 403, body = ErrorBody)))]
+async fn change_tags(auth: Auth, Json(body): Json<ChangeTags>) -> ApiResult<WriteOut> {
+    auth.need(Scope::Edit)?;
+    let mut col = auth.col().lock().unwrap();
+    let notes = body
+        .notes
+        .iter()
+        .map(|n| parse_id(n).map(NoteId))
+        .collect::<Result<Vec<_>, _>>()?;
+    let ops = col.change_tags_ops(&notes, &body.add, &body.remove)?;
+    if ops.is_empty() {
+        return Err(ApiError::invalid(
+            "nothing to change: those notes already have those tags",
+        ));
+    }
+    submit(&mut col, &auth.0, ops, body.mode, None)
+}
+
 #[utoipa::path(get, path = "/v1/cards", tag = "cards", security(("token" = [])), params(SearchQuery),
     responses((status = 200, body = Vec<CardOut>), (status = 422, body = ErrorBody)))]
 async fn search_cards(auth: Auth, Query(q): Query<SearchQuery>) -> ApiResult<Vec<CardOut>> {
@@ -911,6 +944,7 @@ pub fn router() -> Router<AppState> {
         .route("/v1/decks", get(list_decks).post(create_deck))
         .route("/v1/note-types", get(note_types))
         .route("/v1/notes", get(search_notes).post(add_notes))
+        .route("/v1/notes/tags", post(change_tags))
         .route("/v1/notes/{id}", get(get_note).patch(edit_note))
         .route("/v1/cards", get(search_cards))
         .route("/v1/cards/move", post(move_cards))
@@ -957,7 +991,7 @@ impl Modify for BearerAuth {
     modifiers(&BearerAuth),
     paths(
         health, openapi, whoami, list_decks, create_deck, note_types, search_notes, get_note,
-        add_notes, edit_note, search_cards, move_cards, suspend_cards, why_due, review_next,
+        add_notes, edit_note, change_tags, search_cards, move_cards, suspend_cards, why_due, review_next,
         review_answer, stats, search_syntax, get_change, proposals, history, undo, export,
         crate::oauth::login, crate::sync::push, crate::sync::pull, crate::sync::get_media,
         crate::sync::put_media

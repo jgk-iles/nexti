@@ -649,6 +649,49 @@
         ]
       }
     },
+    "/v1/notes/tags": {
+      "post": {
+        "tags": [
+          "notes"
+        ],
+        "operationId": "change_tags",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeTags"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/v1/notes/{id}": {
       "get": {
         "tags": [
@@ -1344,6 +1387,38 @@
           "status": {
             "type": "string",
             "description": "applied, proposed, rejected or undone."
+          }
+        }
+      },
+      "ChangeTags": {
+        "type": "object",
+        "required": [
+          "notes"
+        ],
+        "properties": {
+          "add": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Tags to add."
+          },
+          "mode": {
+            "$ref": "#/components/schemas/Mode"
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Note ids."
+          },
+          "remove": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Tags to remove (case is ignored)."
           }
         }
       },
