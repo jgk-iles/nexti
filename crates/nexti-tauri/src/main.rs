@@ -11,6 +11,7 @@
 
 mod commands;
 mod markdown;
+mod occlusion;
 mod pair;
 mod protocol;
 
@@ -93,6 +94,10 @@ fn main() -> Result<()> {
             pair::pair_cancel,
             pair::pair_answer,
             pair::pair_stop,
+            occlusion::occlusion_parse,
+            occlusion::occlusion_field,
+            occlusion::occlusion_note_type,
+            occlusion::media_add,
         ])
         .run(tauri::generate_context!())
         .context("running the Tauri app")?;

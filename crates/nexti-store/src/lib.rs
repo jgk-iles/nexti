@@ -67,12 +67,15 @@ pub enum StoreError {
     Corrupt(&'static str),
     #[error("search: {0}")]
     Search(#[from] nexti_core::search::SearchError),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
 }
 
 pub type Result<T> = std::result::Result<T, StoreError>;
 
 mod agent;
 mod collection;
+mod media;
 mod search;
 mod stats;
 pub use agent::{AgentError, AgentResult, FieldValue, NoteView, Proposal, ProposalItem, Submitted};

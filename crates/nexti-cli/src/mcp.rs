@@ -110,6 +110,38 @@ pub struct PreviewArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+pub struct OcclusionArgs {
+    /// The masks, as fractions (0 to 1) of the image's width and height.
+    pub masks: Vec<MaskArg>,
+    /// true: every mask is covered on every card and you guess one ("hide
+    /// all, guess one", the default); false: only the mask being asked is
+    /// covered ("hide one, guess one").
+    pub hide_all: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct MaskArg {
+    /// The card this mask is asked on, from 1. Give several masks the same
+    /// number to ask them together.
+    pub card: u32,
+    /// "rect", "ellipse" or "polygon".
+    pub shape: String,
+    /// Top-left corner (rect, ellipse).
+    #[serde(default)]
+    pub left: f64,
+    #[serde(default)]
+    pub top: f64,
+    /// Size (rect), or the radii (ellipse, as width/2 and height/2).
+    #[serde(default)]
+    pub width: f64,
+    #[serde(default)]
+    pub height: f64,
+    /// Corner points (polygon), each [x, y].
+    #[serde(default)]
+    pub points: Vec<[f64; 2]>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 pub struct ChangeArgs {
     /// The change id returned by add_notes or update_note.
     pub change_id: String,
@@ -346,6 +378,70 @@ impl NextiMcp {
                 .map(|c| serde_json::json!({"question": c.question, "answer": c.answer}))
                 .collect::<Vec<_>>(),
         )
+    }
+
+    #[tool(
+        description = "Build the Occlusion field of an image occlusion note from masks over an image. Then call add_notes with note_type set to the collection's image occlusion type (see list_note_types; if there is none, call add_image_occlusion_note_type first), fields {\"Occlusion\": <this text>, \"Image\": \"<img src=\\\"file.png\\\">\", \"Header\": optional title, \"Back Extra\": optional notes}. The image must already be in the collection's media."
+    )]
+    async fn image_occlusion_field(
+        &self,
+        Parameters(a): Parameters<OcclusionArgs>,
+    ) -> Result<String, String> {
+        use nexti_core::occlusion::{Occlusion, Shape, to_field};
+        let hide_all = a.hide_all.unwrap_or(true);
+        let masks = a
+            .masks
+            .into_iter()
+            .map(|m| {
+                let shape = match m.shape.as_str() {
+                    "rect" => Shape::Rect {
+                        width: m.width,
+                        height: m.height,
+                    },
+                    "ellipse" => Shape::Ellipse {
+                        rx: m.width / 2.0,
+                        ry: m.height / 2.0,
+                    },
+                    "polygon" => Shape::Polygon {
+                        points: m.points.iter().map(|p| (p[0], p[1])).collect(),
+                    },
+                    other => return Err(format!("unknown shape {other:?}")),
+                };
+                if m.card == 0 {
+                    return Err("card numbers start at 1".into());
+                }
+                Ok(Occlusion {
+                    ordinal: m.card,
+                    left: m.left,
+                    top: m.top,
+                    angle: 0.0,
+                    shape,
+                    occlude_inactive: hide_all,
+                    fill: None,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        if masks.is_empty() {
+            return Err("masks is empty".into());
+        }
+        Ok(to_field(&masks))
+    }
+
+    #[tool(
+        description = "Add Anki's stock Image Occlusion note type to the collection (as a proposal the user accepts). Only needed when list_note_types shows no image occlusion type."
+    )]
+    async fn add_image_occlusion_note_type(
+        &self,
+        client: Peer<RoleServer>,
+    ) -> Result<String, String> {
+        let mut col = self.open()?;
+        if let Some(nt) = col.occlusion_note_type().map_err(err)? {
+            return Err(format!("the collection already has one: {:?}", nt.name));
+        }
+        let ops = vec![Op::CreateNoteType {
+            note_type: nexti_core::occlusion::stock_note_type(),
+        }];
+        self.submit(&mut col, &client, ops, false, None)
     }
 
     #[tool(
