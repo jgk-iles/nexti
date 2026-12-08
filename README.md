@@ -219,7 +219,7 @@ The `nexti` command must be installed (`cargo install --path crates/nexti-cli`) 
 
 ## Working on Nexti with agents
 
-This repository is built to be worked on by coding agents as well as people. See [AGENTS.md](AGENTS.md) for conventions.
+This repository is built to be worked on by coding agents as well as people. See [AGENTS.md](AGENTS.md) for conventions and [CONTRIBUTING.md](CONTRIBUTING.md) for how to contribute (commits are signed off under the DCO).
 
 ## License
 

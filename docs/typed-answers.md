@@ -41,8 +41,13 @@ Answers can list alternatives, matching what deck authors already write:
 The result suggests a rating: **Good** when accepted, **Again** when not. The
 study screen preselects that button, so `Enter` or `Space` takes it; `1`–`4`
 still choose freely. Intervals come only from FSRS. The verdict is kept
-separate from the suggestion so a future rating policy (for example one
-that uses answer time) can sit on top.
+separate from the suggestion so other rating modes can sit on top.
+
+Decided 8 December 2026: Anki's four buttons stay the default rating mode.
+Other modes are opt-in, and the first is **Auto**: on cards that ask for a
+typed answer (mainly cloze), the marker's verdict is the rating, so a
+correct answer counts as Good and a wrong one as Again, with no button
+press. Intervals still come only from FSRS.
 
 ## Surfaces
 
