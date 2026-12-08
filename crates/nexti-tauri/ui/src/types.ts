@@ -77,6 +77,7 @@ export interface CardView {
 
 export interface MarkedView {
   answer: string;
+  verdict: 'correct' | 'accent' | 'typo' | 'wrong' | null;
   accepted: boolean;
   suggested_rating: number | null;
 }
@@ -238,6 +239,22 @@ export interface Chrome {
   scheme: 'dark' | 'light' | null;
   accent: string | null;
   palette: Partial<Record<'window' | 'view' | 'header' | 'text' | 'muted' | 'selection', string | null>> | null;
+}
+
+// ---------- study session ----------
+export interface Grown { card: string; label: string; before: number | null; after: number; first: boolean }
+
+/** nexti_core::summary::SessionSummary */
+export interface SessionSummary {
+  reviews: number;
+  again: number;
+  cards: number;
+  minutes: number;
+  month_crossed: number;
+  grown: Grown[];
+  due_tomorrow: number;
+  week: boolean[];
+  today: number;
 }
 
 // ---------- note types ----------

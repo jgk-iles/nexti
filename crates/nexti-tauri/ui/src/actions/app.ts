@@ -4,7 +4,7 @@ import { getState, setState, type Screen } from '../store';
 import { call, invoke, notify } from '../tauri';
 import type { HistoryEntry, Overview, TokenView } from '../types';
 import { hasChildren, revealed } from './decks';
-import { loadNext } from './study';
+import { loadNext, undoRun } from './study';
 import { loadBrowse } from './browse';
 import { loadSync } from './sync';
 import { loadAgents } from './agents';
@@ -83,7 +83,8 @@ export async function undo(): Promise<void> {
   notify(had ? 'Undid the last answer' : 'Nothing to undo');
   const s = getState();
   if (s.screen === 'study' && had && s.study) {
-    setState({ study: { ...s.study, answered: Math.max(0, s.study.answered - 1) } });
+    undoRun();
+    setState({ study: { ...getState().study!, answered: Math.max(0, s.study.answered - 1) } });
     await loadNext();
   } else {
     await refresh();

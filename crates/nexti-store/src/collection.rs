@@ -362,7 +362,7 @@ impl Collection {
         Ok(out)
     }
 
-    fn cards_in(&self, decks: &[DeckId]) -> Result<Vec<Card>> {
+    pub(crate) fn cards_in(&self, decks: &[DeckId]) -> Result<Vec<Card>> {
         let mut out = Vec::new();
         let mut stmt = self
             .store
@@ -461,7 +461,7 @@ impl Collection {
 }
 
 /// Ids of a deck and all its subdecks.
-fn subtree(decks: &[Deck], name: &str) -> Vec<DeckId> {
+pub(crate) fn subtree(decks: &[Deck], name: &str) -> Vec<DeckId> {
     let prefix = format!("{name}::");
     decks
         .iter()

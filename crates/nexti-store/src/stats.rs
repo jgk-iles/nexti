@@ -241,3 +241,55 @@ impl Collection {
         })
     }
 }
+
+impl Collection {
+    /// What the study session in `deck` (with subdecks) that began at `since`
+    /// achieved: answers, memories that grew, tomorrow's load and this
+    /// week's study days. Read-only.
+    pub fn session_summary(
+        &self,
+        deck: DeckId,
+        since: OffsetDateTime,
+        now: OffsetDateTime,
+    ) -> Result<nexti_core::summary::SessionSummary> {
+        let decks = self.store.decks()?;
+        let top = decks
+            .iter()
+            .find(|d| d.id == deck)
+            .ok_or(crate::StoreError::Corrupt("no such deck"))?;
+        let tree = crate::collection::subtree(&decks, &top.name);
+        let cards = self.cards_in(&tree)?;
+        let reviews = self.store.reviews()?;
+        let note_of: HashMap<CardId, NoteId> = cards.iter().map(|c| (c.id, c.note)).collect();
+        let note_types: HashMap<NoteTypeId, NoteType> = self
+            .store
+            .note_types()?
+            .into_iter()
+            .map(|n| (n.id, n))
+            .collect();
+        let notes: HashMap<NoteId, Note> =
+            self.store.notes()?.into_iter().map(|n| (n.id, n)).collect();
+        let label = |id: CardId| -> String {
+            let Some(note) = note_of.get(&id).and_then(|n| notes.get(n)) else {
+                return String::new();
+            };
+            let sort = note_types
+                .get(&note.note_type)
+                .map(|nt| nt.sort_field as usize)
+                .unwrap_or(0);
+            note.fields
+                .get(sort)
+                .or(note.fields.first())
+                .map(|f| nexti_core::render::strip_html(f).trim().to_owned())
+                .unwrap_or_default()
+        };
+        Ok(nexti_core::summary::session_summary(
+            &reviews,
+            &cards,
+            label,
+            &self.clock(),
+            since,
+            now,
+        ))
+    }
+}

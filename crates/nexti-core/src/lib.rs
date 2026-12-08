@@ -11,6 +11,7 @@ pub mod render;
 pub mod scheduler;
 pub mod search;
 pub mod study;
+pub mod summary;
 pub mod typing;
 
 pub use model::*;

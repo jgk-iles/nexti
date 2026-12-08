@@ -309,6 +309,20 @@ pub fn answer(state: State<AppState>, card: CardId, rating: u8) -> CmdResult<()>
     Ok(())
 }
 
+/// What the session that began at `since_ms` (Unix milliseconds) achieved in
+/// a deck, for the end-of-session screen.
+#[tauri::command]
+pub fn session_summary(
+    state: State<AppState>,
+    deck: DeckId,
+    since_ms: i64,
+) -> CmdResult<nexti_core::summary::SessionSummary> {
+    let inner = state.inner.lock().unwrap();
+    let since =
+        OffsetDateTime::from_unix_timestamp_nanos(since_ms as i128 * 1_000_000).map_err(err)?;
+    inner.col.session_summary(deck, since, now()).map_err(err)
+}
+
 /// Undo the last answer; true if there was one.
 #[tauri::command]
 pub fn undo(state: State<AppState>) -> CmdResult<bool> {

@@ -412,6 +412,14 @@ pub struct DeckQuery {
 }
 
 #[derive(Deserialize, IntoParams)]
+pub struct SummaryQuery {
+    /// Deck name; includes its subdecks.
+    deck: String,
+    /// When the session began, RFC 3339.
+    since: String,
+}
+
+#[derive(Deserialize, IntoParams)]
 pub struct ExportQuery {
     /// "apkg" (an Anki package, the default) or "full" (Nexti's open format:
     /// a zip of JSON, a SQLite copy and the media).
@@ -950,6 +958,26 @@ async fn review_answer(auth: Auth, Json(body): Json<AnswerIn>) -> ApiResult<Answ
     }))
 }
 
+#[utoipa::path(get, path = "/v1/review/summary", tag = "review", security(("token" = [])), params(SummaryQuery),
+    responses((status = 200, description = "What the session since `since` achieved: answers, stability gains, cards due tomorrow, study days this week", body = Object)))]
+async fn review_summary(auth: Auth, Query(q): Query<SummaryQuery>) -> ApiResult<serde_json::Value> {
+    auth.need(Scope::Read)?;
+    let col = auth.col().lock().unwrap();
+    let deck = col.deck_by_name(&q.deck)?;
+    if !auth.0.allows_deck_name(&deck.name) {
+        return Err(ApiError::forbidden(
+            "that deck is outside this token's decks",
+        ));
+    }
+    let since =
+        time::OffsetDateTime::parse(&q.since, &time::format_description::well_known::Rfc3339)
+            .map_err(|e| ApiError::invalid(format!("since must be an RFC 3339 time: {e}")))?;
+    Ok(Json(
+        serde_json::to_value(col.session_summary(deck.id, since, now())?)
+            .map_err(ApiError::internal)?,
+    ))
+}
+
 #[utoipa::path(get, path = "/v1/stats", tag = "meta", security(("token" = [])),
     responses((status = 200, description = "Retention, 30-day forecast and card counts", body = Object)))]
 async fn stats(auth: Auth) -> ApiResult<serde_json::Value> {
@@ -1150,6 +1178,7 @@ pub fn router() -> Router<AppState> {
         .route("/v1/cards/{id}/why", get(why_due))
         .route("/v1/review/next", get(review_next))
         .route("/v1/review/answer", post(review_answer))
+        .route("/v1/review/summary", get(review_summary))
         .route("/v1/stats", get(stats))
         .route("/v1/search/syntax", get(search_syntax))
         .route("/v1/changes/{id}", get(get_change))
@@ -1191,7 +1220,7 @@ impl Modify for BearerAuth {
         health, openapi, whoami, list_decks, create_deck, note_types, get_note_type, edit_note_type,
         preview_note_type, search_notes, get_note,
         add_notes, edit_note, change_tags, search_cards, move_cards, suspend_cards, why_due, review_next,
-        review_answer, stats, search_syntax, get_change, proposals, history, undo, export,
+        review_answer, review_summary, stats, search_syntax, get_change, proposals, history, undo, export,
         crate::oauth::login, crate::sync::push, crate::sync::pull, crate::sync::get_media,
         crate::sync::put_media
     ),

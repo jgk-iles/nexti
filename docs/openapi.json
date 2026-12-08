@@ -1098,6 +1098,51 @@
         ]
       }
     },
+    "/v1/review/summary": {
+      "get": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "review_summary",
+        "parameters": [
+          {
+            "name": "deck",
+            "in": "path",
+            "description": "Deck name; includes its subdecks.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "since",
+            "in": "path",
+            "description": "When the session began, RFC 3339.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What the session since `since` achieved: answers, stability gains, cards due tomorrow, study days this week",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/v1/search/syntax": {
       "get": {
         "tags": [
