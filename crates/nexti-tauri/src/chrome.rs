@@ -149,8 +149,17 @@ fn want_blur(style: Style) -> bool {
     match std::env::var("NEXTI_SIDEBAR").as_deref() {
         Ok("blur") => true,
         Ok("solid") => false,
-        _ => style.blur_by_default(),
+        _ => style.blur_by_default() && !transparency_breaks(),
     }
+}
+
+/// WebKitGTK drops the first frame of a transparent window on NVIDIA's
+/// proprietary driver (seen on Plasma 6.8, WebKitGTK 2.54, Wayland and X11
+/// alike) and only repaints what changes, so the page shows blank. A forced
+/// repaint (below) wasn't enough there, so the window stays opaque on NVIDIA
+/// unless `NEXTI_SIDEBAR=blur` asks otherwise.
+fn transparency_breaks() -> bool {
+    cfg!(target_os = "linux") && std::path::Path::new("/proc/driver/nvidia/version").exists()
 }
 
 /// Repaints the whole page once. In a transparent window on NVIDIA's
@@ -234,7 +243,7 @@ fn configure(builder: Builder<'_>, style: Style, blur: bool) -> (Builder<'_>, Ch
         // transparent so the page can round its corners to match.
         Style::Gnome => {
             chrome.title_bar = true;
-            return (builder.transparent(true), chrome);
+            return (builder.transparent(!transparency_breaks()), chrome);
         }
         // KWin draws the title bar; the window is see-through only where
         // the page leaves the sidebar translucent.
