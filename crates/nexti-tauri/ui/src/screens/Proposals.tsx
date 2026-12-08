@@ -8,7 +8,8 @@ import {
   clampPos, decide, decideItem, flipReview, headline, kindLabel, reviewItems, selectReview, setAutoMode, toggleProposalFold,
 } from '../actions/proposals';
 import { CardFrame } from '../components/CardFrame';
-import { ChevronDown, ChevronRight, Kbd } from '../components/common';
+import { ChevronDown, ChevronLeft, ChevronRight, Kbd } from '../components/common';
+import { showDetail } from '../actions/layout';
 import { useStore, type CardMessage } from '../store';
 import type { Proposal, ProposalItem } from '../types';
 import { cardVars, isDark, plainText, plural } from '../util';
@@ -109,7 +110,7 @@ export function Proposals() {
           const rows = pr.items.map((it) => {
             const at = flat++;
             return (
-              <div key={it.index} className={'item' + (at === pos ? ' sel' : '')} onClick={() => selectReview(at)}>
+              <div key={it.index} className={'item' + (at === pos ? ' sel' : '')} onClick={() => { selectReview(at); showDetail(true); }}>
                 <span className={'badge kind ' + it.kind}>{kindLabel(it)}</span>
                 <div className="what">
                   <div className="line">{headline(it)}</div>
@@ -142,6 +143,7 @@ export function Proposals() {
         })}
       </div>
       <aside className="detail">
+        <button className="ghost back" onClick={() => showDetail(false)}><ChevronLeft />All changes</button>
         <div className="detail-head">
           <div>
             <div className="kind-line">{kindLabel(item) + cards}</div>

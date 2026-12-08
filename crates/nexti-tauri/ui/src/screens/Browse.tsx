@@ -3,7 +3,8 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
   clickRow, dueText, editFocused, moveCardsPrompt, moveFocus, search, setSort, tagsPrompt, toggleSuspend,
 } from '../actions/browse';
-import { Kbd } from '../components/common';
+import { ChevronLeft, Kbd } from '../components/common';
+import { showDetail } from '../actions/layout';
 import { setState, useStore, type Prompt } from '../store';
 import type { BrowseRow } from '../types';
 
@@ -98,7 +99,7 @@ export function Browse() {
             <div key={r.card}
               className={'brow' + (b.sel.has(r.card) ? ' sel' : '') + (i === b.focus ? ' focus' : '') +
                 (r.queue === 'suspended' ? ' suspended' : '') + (r.queue.startsWith('buried') ? ' buried' : '')}
-              onClick={(e) => clickRow(i, e)} onDoubleClick={editFocused}>
+              onClick={(e) => { clickRow(i, e); if (!e.shiftKey && !e.ctrlKey && !e.metaKey) showDetail(true); }} onDoubleClick={editFocused}>
               {COLUMNS.map((c) => (
                 <div key={c.key} className={c.cls} title={c.key === 'sort_field' ? r.sort_field : undefined}>
                   {c.fmt ? c.fmt(r) : String(r[c.key] ?? '')}
@@ -111,6 +112,7 @@ export function Browse() {
       {b.note
         ? <div className="bnote">
           <div className="bnote-head">
+            <button className="ghost back" onClick={() => showDetail(false)}><ChevronLeft />Cards</button>
             <div className="muted grow">{`${b.note.note_type} · ${b.note.decks.join(', ')}`}</div>
             <button className="btn small" onClick={editFocused}>Edit</button>
           </div>

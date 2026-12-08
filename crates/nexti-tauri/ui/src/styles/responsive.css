@@ -1,0 +1,235 @@
+/* One UI from phone to desktop. The window's size class is on #app
+   (actions/layout.ts, keep the breakpoints in step):
+     .layout-compact   < 640px   phones: app bar on top, tab bar below, no sidebar
+     .layout-medium    640-1023  tablets, narrow windows: icon rail by default
+     .layout-expanded  >= 1024   the full sidebar by default
+   The sidebar is .full or .rail (the person can switch, Ctrl \). Parts that
+   should follow their own width rather than the window's use container
+   queries (the Today panel, the deck list, the Browse table). Loaded last:
+   it overrides app.css, editor.css and chrome.css where they differ. */
+
+/* ---------- Touch: bigger targets, no key hints ---------- */
+@media (pointer: coarse) {
+  .btn, .ghost, .nav, .ed-select, .bsearch { min-height: 44px; }
+  .icon-btn { width: 44px; height: 44px; }
+  .chip { min-height: 36px; }
+}
+/* Key hints only help with a keyboard. */
+@media (hover: none), (pointer: coarse) {
+  #hints, .kbd, .ed-keys, .sides .hint { display: none !important; }
+}
+.layout-compact #hints, .layout-compact .kbd, .layout-compact .ed-keys { display: none !important; }
+
+#main { position: relative; }
+.icon-btn.plain { border: 0; color: var(--muted); }
+.icon-btn.plain:hover, .icon-btn.plain.on { background: var(--raised); color: var(--text); }
+.icon-btn svg { width: 18px; height: 18px; }
+
+/* ---------- Sidebar: full or icon rail, and its toggle ---------- */
+.side-toggle {
+  display: none; place-items: center; width: 28px; height: 28px; margin-left: auto; padding: 0; flex: none;
+  border: 0; border-radius: 7px; background: none; color: var(--subtle);
+}
+.side-toggle:hover { background: var(--raised); color: var(--text); }
+.brand .brand-name { flex: 1; }
+#sidebar.full .side-toggle.in-brand { display: grid; }
+:root[data-title-bar] #sidebar.full .side-toggle.in-head { display: grid; }
+#sidebar.rail .side-toggle.in-rail { display: grid; width: 52px; height: 36px; margin: 0 0 6px; }
+
+#sidebar.rail { width: 72px; padding: 14px 10px; align-items: center; }
+#sidebar.rail .brand { padding: 4px 0 10px; }
+#sidebar.rail .brand-name, #sidebar.rail .side-title { display: none !important; }
+:root[data-title-bar] #sidebar.rail .side-head { margin: -14px -10px 6px; align-self: stretch; padding-left: 0; }
+#sidebar.rail .nav { width: 52px; height: 44px; padding: 0; justify-content: center; position: relative; }
+#sidebar.rail .nav-label { flex: none; }
+#sidebar.rail .nav-text { display: none; }
+#sidebar.rail .pill { position: absolute; top: 3px; right: 1px; font-size: 10px; padding: 0 5px; }
+#sidebar.rail .agent-status { padding: 10px; background: none; align-items: center; }
+#sidebar.rail #agent-name, #sidebar.rail .agent-note, #sidebar.rail .build-tag { display: none; }
+
+/* ---------- Narrower content padding ---------- */
+.layout-medium .screen:not(.study):not(.add):not(.notetypes) { padding: 22px 24px 0; gap: 20px; }
+.layout-medium #hints { padding: 12px 24px; }
+.layout-compact .screen:not(.study):not(.add):not(.notetypes) { padding: 4px 16px 0; gap: 16px; }
+
+/* ---------- Phones: app bar, tab bar, More sheet ---------- */
+.appbar, .tabbar { display: none; }
+.layout-compact .appbar {
+  display: flex; align-items: center; gap: 4px; flex: none; min-height: 52px;
+  padding: calc(env(safe-area-inset-top) + 8px) 10px 4px 16px;
+}
+.appbar-title { flex: 1; font-size: 20px; font-weight: 600; letter-spacing: -.01em; }
+:root[data-title-bar] .layout-compact .appbar { padding-top: 0; }
+.layout-compact .screen > .toolbar > .title,
+.layout-compact .screen > .toolbar > .heading > .title { display: none; }
+.layout-compact #screen-decks > .toolbar { display: none; }
+
+.layout-compact .tabbar {
+  display: flex; flex: none; background: var(--sidebar); border-top: 1px solid var(--sidebar-line);
+  padding: 4px 4px calc(env(safe-area-inset-bottom) + 4px);
+}
+body.studying .appbar, body.studying .tabbar { display: none !important; }
+.tab {
+  flex: 1; min-height: 50px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  border: 0; background: none; color: var(--subtle); font-size: 11px; font-weight: 500; position: relative;
+}
+.tab svg { width: 20px; height: 20px; }
+.tab.active { color: var(--accent-text); }
+.tab .pill { position: absolute; top: 3px; left: calc(50% + 5px); font-size: 10px; padding: 0 5px; }
+
+.scrim { position: absolute; inset: 0; z-index: 20; background: rgba(0, 0, 0, .4); animation: fade-in 120ms; }
+.sheet {
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 21; display: flex; flex-direction: column;
+  padding: 0 8px calc(env(safe-area-inset-bottom) + 12px); border-radius: 18px 18px 0 0;
+  background: var(--surface); border-top: 1px solid var(--line); box-shadow: 0 -16px 40px rgba(0, 0, 0, .35);
+  animation: slide-up 160ms ease-out;
+}
+.handle { width: 36px; height: 4px; border-radius: 2px; background: var(--faint); margin: 8px auto 8px; flex: none; }
+.sheet-item {
+  display: flex; align-items: center; gap: 14px; min-height: 48px; padding: 0 14px; border: 0; border-radius: 10px;
+  background: none; font-size: 15px; text-align: left;
+}
+.sheet-item:hover { background: var(--raised); }
+.sheet-item svg { width: 20px; height: 20px; color: var(--muted); }
+.sheet-item .kbd { margin-left: auto; }
+.sheet-sep { height: 1px; margin: 6px 10px; background: var(--line); }
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes slide-up { from { transform: translateY(24px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .scrim, .sheet, .ed-panel.floating { animation: none !important; } }
+
+/* ---------- Decks: the Today panel and rows follow their own width ---------- */
+#screen-decks { container-type: inline-size; }
+.today .big .nb { white-space: nowrap; }
+@container (max-width: 640px) {
+  .today { flex-direction: column; align-items: stretch; gap: 18px; padding: 20px; }
+  .today .big { font-size: 24px; }
+  .today .stats { justify-content: space-between; }
+  .today .stat { align-items: flex-start; }
+  .today .btn.primary { width: 100%; height: 52px; justify-content: center; }
+}
+@container (max-width: 560px) {
+  #screen-decks .row { grid-template-columns: minmax(0, 1fr) 44px 44px 44px; padding: 0 12px; gap: 4px; }
+  #screen-decks .row.deck { height: 56px; }
+  #screen-decks .row .go, #screen-decks .row.head > :last-child { display: none; }
+}
+
+/* ---------- Add: the agent panel docks, floats over the form, or is a sheet ---------- */
+.screen.add { position: relative; }
+.ed-panel .handle { display: none; }
+.ed-panel-head .icon-btn { width: 28px; height: 28px; margin-right: -6px; }
+.ed-scrim { z-index: 21; }
+.ed-panel.floating {
+  position: absolute; top: 0; right: 0; bottom: 0; z-index: 22; width: min(380px, 92%);
+  box-shadow: -16px 0 40px rgba(0, 0, 0, .35); animation: slide-in 160ms ease-out;
+}
+@keyframes slide-in { from { transform: translateX(24px); opacity: 0; } }
+.layout-medium .ed-main { padding: 20px 24px 14px; }
+.layout-compact .ed-panel.floating {
+  top: auto; left: 0; width: auto; height: min(78%, 640px); border-left: 0; border-top: 1px solid var(--line);
+  border-radius: 18px 18px 0 0; box-shadow: 0 -16px 40px rgba(0, 0, 0, .45); animation-name: slide-up;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.layout-compact .ed-panel .handle { display: block; }
+.layout-compact .ed-panel-head { padding: 0 18px 10px; }
+.layout-compact .ed-main { padding: 4px 16px 0; overflow-y: auto; gap: 14px; }
+.layout-compact .ed-main > .toolbar { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.layout-compact .ed-main > .toolbar > :is(.title, .grow, .ed-status, .ghost) { display: none; }
+.layout-compact .ed-label { flex-direction: column; align-items: stretch; gap: 4px; min-width: 0; }
+.layout-compact .ed-select { max-width: none; width: 100%; }
+.layout-compact .ed-body { flex: none; overflow: visible; }
+.layout-compact .ed-actions { position: sticky; bottom: 0; z-index: 1; padding: 10px 0 12px; background: var(--base); }
+.layout-compact .ed-actions > .grow { display: none; }
+.layout-compact .ed-actions .btn { flex: 1; justify-content: center; }
+
+/* ---------- Study ---------- */
+.rates { max-width: 100%; }
+.rate { flex: 0 1 150px; }
+.reveal { max-width: 100%; }
+.layout-compact .study header { padding: calc(env(safe-area-inset-top) + 6px) 8px 6px; gap: 4px; }
+:root[data-title-bar] .layout-compact .study header { padding-top: 6px; }
+/* Only the deck's own name: its parents don't fit. */
+.layout-compact .study .crumb { font-size: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.layout-compact .study .crumb b { font-size: 14px; }
+.layout-compact .study .progress { margin: 0 16px; }
+.layout-compact .study .stage { padding: 12px; }
+.layout-compact .study .card-frame { height: 100%; }
+.layout-compact .study footer { min-height: 0; padding: 0 12px calc(env(safe-area-inset-bottom) + 12px); }
+.layout-compact .rates { width: 100%; gap: 8px; }
+.layout-compact .rate { flex: 1; width: auto; height: 64px; }
+.layout-compact .reveal { width: 100%; height: 60px; }
+
+/* ---------- Browse: table, or a two-line list when narrow; note as a detail ---------- */
+.bactions { overflow-x: auto; scrollbar-width: none; }
+.bactions .btn { flex: none; }
+.layout-compact #screen-browse > .toolbar { flex-wrap: nowrap; }
+.layout-compact .bactions { margin-left: 0; }
+.btable { container-type: inline-size; }
+@container (max-width: 520px) {
+  .brow:not(.bhead) {
+    grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "sort due" "deck due";
+    row-gap: 2px; min-height: 58px; padding: 8px 14px; border-bottom: 1px solid var(--line);
+  }
+  .brow.bhead { display: none; }
+  .brow > .c-sort { grid-area: sort; }
+  .brow > .c-deck { grid-area: deck; font-size: 12px; color: var(--subtle); }
+  .brow > .c-due { grid-area: due; font-size: 12px; }
+  .brow > :is(.c-card, .c-num, .c-tags) { display: none; }
+}
+.bnote .back, .detail .back { display: none; }
+#app:not(.layout-expanded) .bbody { grid-template-columns: minmax(0, 1fr); position: relative; }
+#app:not(.layout-expanded) .bnote { display: none; }
+#app.show-detail:not(.layout-expanded) .bnote {
+  display: flex; position: absolute; top: 0; right: 0; bottom: 16px; width: min(420px, 100%); z-index: 5;
+  box-shadow: -16px 0 40px rgba(0, 0, 0, .35); border: 1px solid var(--line);
+}
+#app.show-detail .bnote .back { display: inline-flex; margin-left: -8px; }
+
+/* ---------- Proposals: the selected change opens over the list when narrow ---------- */
+#app:not(.layout-expanded) .review { position: relative; }
+#app:not(.layout-expanded) .detail { display: none; }
+#app.show-detail:not(.layout-expanded) .detail {
+  display: flex; position: absolute; inset: 0; width: auto; z-index: 5; background: var(--base); overflow-y: auto;
+}
+#app.show-detail .detail .back { display: inline-flex; align-self: flex-start; margin-left: -8px; }
+#app.show-detail:not(.layout-expanded) .detail .fields { flex: none; }
+.layout-compact .detail-head { flex-wrap: wrap; }
+.layout-compact .proposal .meta { flex-wrap: wrap; }
+.layout-compact .proposal .meta > .grow { flex-basis: 100%; height: 0; }
+.layout-compact .proposal .meta .btn { flex: 1 1 0; justify-content: center; }
+.layout-compact .auto-toggle { padding-left: 16px; }
+.layout-compact .item { gap: 8px; }
+.layout-compact .item .kind { width: auto; }
+.layout-compact #screen-proposals > .toolbar { flex-wrap: wrap; }
+.layout-compact #screen-proposals > .toolbar .btn { flex: 1; justify-content: center; }
+
+/* ---------- Lists with fixed columns: wrap on phones ---------- */
+.layout-compact .hrow, .layout-compact .trow {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; padding: 10px 12px;
+}
+.layout-compact .hrow .what { order: -1; flex-basis: 100%; white-space: normal; }
+.layout-compact .hrow .btn, .layout-compact .trow .btn { margin-left: auto; }
+.layout-compact .token-form { grid-template-columns: 1fr; }
+.layout-compact .sync-line { grid-template-columns: 1fr; gap: 2px; }
+.layout-compact .agent-row { grid-template-columns: minmax(0, 1fr) auto; }
+
+/* ---------- Note types: list across the top on phones ---------- */
+.layout-compact .nt { flex-direction: column; overflow-y: auto; }
+.layout-compact .nt-side {
+  width: auto; flex-direction: row; overflow-x: auto; padding: 4px 12px 10px; border-right: 0;
+  border-bottom: 1px solid var(--line); scrollbar-width: none;
+}
+.layout-compact .nt-side .title { display: none; }
+.layout-compact .nt-item { flex: none; }
+.layout-compact .nt-main { padding: 14px 16px; overflow: visible; }
+.layout-compact .nt-title { width: 100%; }
+.layout-compact .nt-body { flex-direction: column; }
+
+/* ---------- Pairing chat ---------- */
+.layout-compact .msg.user { max-width: 85%; }
+.layout-compact .screen.pair { padding-bottom: 8px; }
+
+/* Phones: the search gets the whole row; a change opened from the list
+   replaces the list's own toolbar. */
+.layout-compact .bbar { flex-wrap: wrap; row-gap: 6px; }
+.layout-compact .bsearch { flex-basis: 100%; }
+.layout-compact.show-detail #screen-proposals > .toolbar { display: none; }

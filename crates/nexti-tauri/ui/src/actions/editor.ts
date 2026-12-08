@@ -231,8 +231,13 @@ export function flipPreview(): void { update('editor', { back: !ed().back }); up
 
 // ---------- agent panel ----------
 export function togglePanel(): void {
-  const panelOpen = !ed().panelOpen;
-  localStorage.setItem('nexti.addPanel', panelOpen ? 'open' : 'closed');
+  setPanel(!ed().panelOpen);
+}
+
+/** Open or close the agent panel. Remembered only where it docks beside
+ *  the form; on narrower windows it covers the form, so it opens on demand. */
+export function setPanel(panelOpen: boolean): void {
+  if (getState().dock) localStorage.setItem('nexti.addPanel', panelOpen ? 'open' : 'closed');
   update('editor', { panelOpen });
   if (panelOpen) requestAnimationFrame(() => panelInput?.focus());
 }

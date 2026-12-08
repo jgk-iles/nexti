@@ -114,7 +114,20 @@ export interface State {
   editor: EditorState;
   chrome: Chrome | null;
   maximized: boolean;
+  /** The window's size class (actions/layout.ts). */
+  layout: Layout;
+  /** Wide enough for the Add screen's agent panel to sit beside the form. */
+  dock: boolean;
+  /** The sidebar the person chose (full or icon rail); null follows the width. */
+  sidebarPref: 'full' | 'rail' | null;
+  /** Below the wide layout: the selected item's detail is shown over its list. */
+  detail: boolean;
+  /** On phones: the More sheet with the screens the tab bar has no room for. */
+  moreOpen: boolean;
 }
+
+/** compact < 640px (phones), medium 640-1023 (tablets, narrow windows), expanded >= 1024. */
+export type Layout = 'compact' | 'medium' | 'expanded';
 
 export const initialState = (): State => ({
   screen: 'decks',
@@ -156,7 +169,17 @@ export const initialState = (): State => ({
   },
   chrome: null,
   maximized: false,
+  layout: 'expanded',
+  dock: true,
+  sidebarPref: readSidebarPref(),
+  detail: false,
+  moreOpen: false,
 });
+
+function readSidebarPref(): 'full' | 'rail' | null {
+  const v = typeof localStorage === 'undefined' ? null : localStorage.getItem('nexti.sidebar');
+  return v === 'full' || v === 'rail' ? v : null;
+}
 
 let state: State = initialState();
 const listeners = new Set<() => void>();
