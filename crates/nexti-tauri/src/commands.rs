@@ -534,3 +534,13 @@ pub async fn import(
         r.source, c.notes.imported, c.cards.imported, c.reviews.imported, c.media.imported
     )))
 }
+
+/// The review heatmap under the deck list: answers per day for one year.
+#[tauri::command]
+pub fn review_calendar(
+    state: State<AppState>,
+    year: Option<i32>,
+) -> CmdResult<nexti_core::calendar::ReviewCalendar> {
+    let inner = state.inner.lock().unwrap();
+    inner.col.review_calendar(year, now()).map_err(err)
+}

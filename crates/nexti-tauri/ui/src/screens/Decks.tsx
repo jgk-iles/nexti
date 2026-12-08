@@ -5,6 +5,7 @@ import { hasChildren, selectDeck, studyTarget, toggleFold, visibleDecks } from '
 import { reviewItems } from '../actions/proposals';
 import { openDeck } from '../actions/study';
 import { ChevronDown, ChevronRight, Kbd } from '../components/common';
+import { Heatmap } from '../components/Heatmap';
 import { useStore } from '../store';
 import { shortName, total } from '../util';
 
@@ -87,5 +88,6 @@ export function Decks() {
         );
       })}
     </section>
+    <Heatmap />
   </>;
 }

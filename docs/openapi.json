@@ -1143,6 +1143,46 @@
         ]
       }
     },
+    "/v1/stats/calendar": {
+      "get": {
+        "tags": [
+          "meta"
+        ],
+        "operationId": "review_calendar",
+        "parameters": [
+          {
+            "name": "year",
+            "in": "path",
+            "description": "Calendar year (default: this year; clamped to years with reviews).",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Answers per day for one year, with streaks and today's study time",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/v1/sync/media/{name}": {
       "get": {
         "tags": [

@@ -960,6 +960,25 @@ async fn stats(auth: Auth) -> ApiResult<serde_json::Value> {
     ))
 }
 
+#[derive(Deserialize, IntoParams)]
+pub struct CalendarQuery {
+    /// Calendar year (default: this year; clamped to years with reviews).
+    year: Option<i32>,
+}
+
+#[utoipa::path(get, path = "/v1/stats/calendar", tag = "meta", security(("token" = [])), params(CalendarQuery),
+    responses((status = 200, description = "Answers per day for one year, with streaks and today's study time", body = Object)))]
+async fn review_calendar(
+    auth: Auth,
+    Query(q): Query<CalendarQuery>,
+) -> ApiResult<serde_json::Value> {
+    auth.need(Scope::Read)?;
+    let col = auth.col().lock().unwrap();
+    Ok(Json(
+        serde_json::to_value(col.review_calendar(q.year, now())?).map_err(ApiError::internal)?,
+    ))
+}
+
 #[utoipa::path(get, path = "/v1/search/syntax", tag = "meta",
     responses((status = 200, body = Text, description = "The search syntax /v1/notes and /v1/cards accept")))]
 async fn search_syntax() -> Json<Text> {
@@ -1151,6 +1170,7 @@ pub fn router() -> Router<AppState> {
         .route("/v1/review/next", get(review_next))
         .route("/v1/review/answer", post(review_answer))
         .route("/v1/stats", get(stats))
+        .route("/v1/stats/calendar", get(review_calendar))
         .route("/v1/search/syntax", get(search_syntax))
         .route("/v1/changes/{id}", get(get_change))
         .route("/v1/proposals", get(proposals))
@@ -1191,7 +1211,7 @@ impl Modify for BearerAuth {
         health, openapi, whoami, list_decks, create_deck, note_types, get_note_type, edit_note_type,
         preview_note_type, search_notes, get_note,
         add_notes, edit_note, change_tags, search_cards, move_cards, suspend_cards, why_due, review_next,
-        review_answer, stats, search_syntax, get_change, proposals, history, undo, export,
+        review_answer, stats, review_calendar, search_syntax, get_change, proposals, history, undo, export,
         crate::oauth::login, crate::sync::push, crate::sync::pull, crate::sync::get_media,
         crate::sync::put_media
     ),
