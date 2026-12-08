@@ -10,7 +10,9 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use nexti_core::ops::{ChangeSet, Op, WriteMode};
 use nexti_core::*;
-use nexti_store::{AgentError, Collection, Scope, StoreError, TokenInfo};
+use nexti_store::{
+    AgentError, Collection, FieldEdit, NoteTypeEdit, Scope, StoreError, TemplateEdit, TokenInfo,
+};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
@@ -155,6 +157,109 @@ pub struct NoteTypeOut {
     /// "standard" or "cloze".
     kind: String,
     fields: Vec<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct NoteTypeDetail {
+    id: String,
+    name: String,
+    /// "standard" or "cloze".
+    kind: String,
+    fields: Vec<FieldOut>,
+    templates: Vec<TemplateOut>,
+    css: String,
+    /// Notes of this type.
+    notes: usize,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct FieldOut {
+    name: String,
+    description: String,
+    sticky: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct TemplateOut {
+    name: String,
+    front: String,
+    back: String,
+    /// Cards made from this template.
+    cards: usize,
+}
+
+/// A change to a note type. Anything left out stays as it is. Fields and
+/// templates are listed whole, in their new order; each keeps the contents
+/// of the current one named in `from` (or with the same name), and a new
+/// name makes a new one. Renaming a field updates the templates that use it.
+#[derive(Deserialize, ToSchema)]
+pub struct NoteTypeChange {
+    name: Option<String>,
+    fields: Option<Vec<FieldChange>>,
+    templates: Option<Vec<TemplateChange>>,
+    css: Option<String>,
+    #[serde(default)]
+    mode: Mode,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct FieldChange {
+    name: String,
+    /// The current field whose contents it keeps.
+    from: Option<String>,
+    description: Option<String>,
+    sticky: Option<bool>,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct TemplateChange {
+    name: String,
+    /// The current template it continues, keeping its cards.
+    from: Option<String>,
+    front: Option<String>,
+    back: Option<String>,
+}
+
+impl NoteTypeChange {
+    fn edit(self) -> NoteTypeEdit {
+        NoteTypeEdit {
+            name: self.name,
+            fields: self.fields.map(|fs| {
+                fs.into_iter()
+                    .map(|f| FieldEdit {
+                        name: f.name,
+                        from: f.from,
+                        description: f.description,
+                        sticky: f.sticky,
+                    })
+                    .collect()
+            }),
+            templates: self.templates.map(|ts| {
+                ts.into_iter()
+                    .map(|t| TemplateEdit {
+                        name: t.name,
+                        from: t.from,
+                        front: t.front,
+                        back: t.back,
+                    })
+                    .collect()
+            }),
+            css: self.css,
+        }
+    }
+}
+
+#[derive(Deserialize, IntoParams)]
+pub struct PreviewQuery {
+    /// A note of this type to show (default: the most recently changed).
+    note: Option<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct CardPreview {
+    question: String,
+    answer: String,
+    css: String,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -524,6 +629,94 @@ async fn note_types(auth: Auth) -> ApiResult<Vec<NoteTypeOut>> {
                     _ => "standard".into(),
                 },
                 fields: n.fields.into_iter().map(|f| f.name).collect(),
+            })
+            .collect(),
+    ))
+}
+
+#[utoipa::path(get, path = "/v1/note-types/{id}", tag = "notes", security(("token" = [])),
+    params(("id" = String, Path, description = "Note type id or name")),
+    responses((status = 200, body = NoteTypeDetail), (status = 422, body = ErrorBody)))]
+async fn get_note_type(auth: Auth, Path(id): Path<String>) -> ApiResult<NoteTypeDetail> {
+    auth.need(Scope::Read)?;
+    let col = auth.col().lock().unwrap();
+    let nt = col.note_type(&id)?;
+    let usage = col.note_type_usage(nt.id)?;
+    Ok(Json(NoteTypeDetail {
+        id: nt.id.0.to_string(),
+        name: nt.name,
+        kind: match nt.kind {
+            NoteTypeKind::Cloze => "cloze".into(),
+            _ => "standard".into(),
+        },
+        fields: nt
+            .fields
+            .into_iter()
+            .map(|f| FieldOut {
+                name: f.name,
+                description: f.description,
+                sticky: f.sticky,
+            })
+            .collect(),
+        templates: nt
+            .templates
+            .into_iter()
+            .enumerate()
+            .map(|(i, t)| TemplateOut {
+                name: t.name,
+                front: t.front,
+                back: t.back,
+                cards: usage.cards.get(i).copied().unwrap_or(0),
+            })
+            .collect(),
+        css: nt.css,
+        notes: usage.notes,
+    }))
+}
+
+#[utoipa::path(patch, path = "/v1/note-types/{id}", tag = "notes", security(("token" = [])),
+    params(("id" = String, Path, description = "Note type id or name")), request_body = NoteTypeChange,
+    responses((status = 200, body = WriteOut), (status = 403, body = ErrorBody), (status = 422, body = ErrorBody)))]
+async fn edit_note_type(
+    auth: Auth,
+    Path(id): Path<String>,
+    Json(body): Json<NoteTypeChange>,
+) -> ApiResult<WriteOut> {
+    auth.need(Scope::Edit)?;
+    let mode = body.mode;
+    let mut col = auth.col().lock().unwrap();
+    let op = col.update_note_type_op(&id, &body.edit())?;
+    submit(&mut col, &auth.0, vec![op], mode, None)
+}
+
+#[utoipa::path(post, path = "/v1/note-types/{id}/preview", tag = "notes", security(("token" = [])),
+    params(("id" = String, Path, description = "Note type id or name"), PreviewQuery), request_body = NoteTypeChange,
+    responses((status = 200, body = Vec<CardPreview>), (status = 422, body = ErrorBody)))]
+async fn preview_note_type(
+    auth: Auth,
+    Path(id): Path<String>,
+    Query(q): Query<PreviewQuery>,
+    Json(body): Json<NoteTypeChange>,
+) -> ApiResult<Vec<CardPreview>> {
+    auth.need(Scope::Read)?;
+    let col = auth.col().lock().unwrap();
+    let sample = q.note.as_deref().map(parse_id).transpose()?.map(NoteId);
+    if let Some(note) = sample {
+        let view = col
+            .note(note)
+            .map_err(|_| ApiError::not_found("no such note"))?;
+        if !view.decks.iter().all(|d| auth.0.allows_deck_name(d)) {
+            return Err(ApiError::not_found("no such note"));
+        }
+    }
+    let cards = col.preview_note_type_edit(&id, &body.edit(), sample)?;
+    Ok(Json(
+        cards
+            .into_iter()
+            .map(|c| CardPreview {
+                question: c.question,
+                answer: c.answer,
+                css: c.css,
             })
             .collect(),
     ))
@@ -943,6 +1136,11 @@ pub fn router() -> Router<AppState> {
         .route("/v1/token", get(whoami))
         .route("/v1/decks", get(list_decks).post(create_deck))
         .route("/v1/note-types", get(note_types))
+        .route(
+            "/v1/note-types/{id}",
+            get(get_note_type).patch(edit_note_type),
+        )
+        .route("/v1/note-types/{id}/preview", post(preview_note_type))
         .route("/v1/notes", get(search_notes).post(add_notes))
         .route("/v1/notes/tags", post(change_tags))
         .route("/v1/notes/{id}", get(get_note).patch(edit_note))
@@ -990,7 +1188,8 @@ impl Modify for BearerAuth {
     ),
     modifiers(&BearerAuth),
     paths(
-        health, openapi, whoami, list_decks, create_deck, note_types, search_notes, get_note,
+        health, openapi, whoami, list_decks, create_deck, note_types, get_note_type, edit_note_type,
+        preview_note_type, search_notes, get_note,
         add_notes, edit_note, change_tags, search_cards, move_cards, suspend_cards, why_due, review_next,
         review_answer, stats, search_syntax, get_change, proposals, history, undo, export,
         crate::oauth::login, crate::sync::push, crate::sync::pull, crate::sync::get_media,

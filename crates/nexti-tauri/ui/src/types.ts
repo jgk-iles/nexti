@@ -127,7 +127,8 @@ export interface Draft {
   deck: string;
   fields: Record<string, string>;
   tags: string[];
-  editing?: unknown;
+  /** The saved note being edited (its id), or null when adding a new one. */
+  editing?: string | null;
   [key: string]: unknown;
 }
 
@@ -189,7 +190,7 @@ export interface Mask {
 // ---------- browse ----------
 export interface BrowseRow {
   card: number;
-  note: number;
+  note: string;
   sort_field: string;
   card_name: string;
   deck: string;
@@ -238,3 +239,22 @@ export interface Chrome {
   accent: string | null;
   palette: Partial<Record<'window' | 'view' | 'header' | 'text' | 'muted' | 'selection', string | null>> | null;
 }
+
+// ---------- note types ----------
+export interface NoteTypeRow { name: string; cloze: boolean; notes: number }
+export interface NoteTypeView {
+  name: string;
+  cloze: boolean;
+  notes: number;
+  fields: { name: string; description: string; sticky: boolean }[];
+  templates: { name: string; front: string; back: string; cards: number }[];
+  css: string;
+}
+/** What the editor sends: fields and templates whole, each naming the one it continues. */
+export interface NoteTypeEdit {
+  name: string;
+  fields: { name: string; from: string | null; description: string; sticky: boolean }[];
+  templates: { name: string; from: string | null; front: string; back: string }[];
+  css: string;
+}
+export interface NoteTypePreview { cards: PreviewCard[]; summary: string; ok: boolean }

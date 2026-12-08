@@ -19,6 +19,20 @@ pub enum Op {
     CreateNoteType {
         note_type: NoteType,
     },
+    /// Change a note type: its name, fields, card templates or CSS. The
+    /// kind (standard or cloze) and id stay. Notes of this type are remapped
+    /// to the new fields and cards to the new templates; templates that now
+    /// have content get cards. A template that still has cards cannot be
+    /// removed.
+    UpdateNoteType {
+        note_type: NoteType,
+        /// One entry per field of the new note type: the index of the old
+        /// field whose values it keeps, or none for a new, empty field.
+        field_map: Vec<Option<u32>>,
+        /// One entry per template of the new note type: the index (card
+        /// ordinal) of the old template it continues, or none for a new one.
+        template_map: Vec<Option<u32>>,
+    },
     AddNote {
         deck: DeckId,
         note: Note,

@@ -15,6 +15,7 @@ mod chrome;
 mod commands;
 mod editor;
 mod markdown;
+mod note_types;
 mod occlusion;
 mod pair;
 mod protocol;
@@ -105,6 +106,12 @@ fn main() -> Result<()> {
             commands::data_version,
             editor::editor_choices,
             editor::editor_open,
+            editor::editor_edit,
+            note_types::note_types_list,
+            note_types::note_type_get,
+            note_types::note_type_preview,
+            note_types::note_type_save,
+            editor::editor_stop_editing,
             editor::editor_state,
             editor::editor_save,
             editor::editor_resolve,

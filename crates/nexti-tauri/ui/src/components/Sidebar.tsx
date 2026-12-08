@@ -9,6 +9,7 @@ const NAV: [Screen, string, ReactNode][] = [
   ['decks', 'Decks', <><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M3 10h18" /></>],
   ['add', 'Add', <path d="M12 5v14M5 12h14" />],
   ['browse', 'Browse', <><circle cx="11" cy="11" r="6" /><path d="M20 20l-4.5-4.5" /></>],
+  ['notetypes', 'Note types', <><rect x="4" y="4" width="16" height="16" rx="2" /><path d="M8 9h8M8 13h8M8 17h5" /></>],
   ['proposals', 'Proposals', <path d="M12 3l2.5 5.5L20 9l-4 4 1 6-5-3-5 3 1-6-4-4 5.5-.5z" />],
   ['history', 'History', <><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5" /><path d="M12 7v5l3 2" /></>],
   ['tokens', 'API tokens', <><circle cx="8" cy="15" r="4" /><path d="M11 12l9-9M16 7l3 3" /></>],

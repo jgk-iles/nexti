@@ -367,6 +367,7 @@ body.studying #hints { padding: 12px 24px; }
 .brow .c-tags, .brow .c-due { color: var(--muted); }
 .bnote { padding: 16px; border-radius: 12px; background: var(--surface); overflow-y: auto; display: flex; flex-direction: column; gap: 12px; font-size: 14px; }
 .bnote .muted, .bnote.muted { color: var(--muted); font-size: 12px; }
+.bnote-head { display: flex; align-items: center; gap: 8px; }
 .bfield { display: flex; flex-direction: column; gap: 4px; }
 .bvalue { white-space: pre-wrap; word-break: break-word; user-select: text; -webkit-user-select: text; }
 

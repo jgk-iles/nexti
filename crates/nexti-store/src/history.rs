@@ -44,6 +44,16 @@ pub(crate) enum UndoStep {
         #[serde(default)]
         remove_cards: Vec<CardId>,
     },
+    /// The op edited this note type. `notes` were its notes then; `before`
+    /// holds their fields when the edit remapped them; `ordinals` are cards
+    /// renumbered (with their old ordinal); `remove_cards` were added.
+    RestoreNoteType {
+        note_type: Box<NoteType>,
+        notes: Vec<NoteId>,
+        before: Vec<NoteBefore>,
+        ordinals: Vec<(CardId, u16)>,
+        remove_cards: Vec<CardId>,
+    },
     /// The op moved, suspended or unsuspended these cards.
     RestoreCards { cards: Vec<Card> },
     /// The op created (`previous` is none) or replaced this preset.
@@ -51,6 +61,14 @@ pub(crate) enum UndoStep {
         id: DeckConfigId,
         previous: Option<DeckConfig>,
     },
+}
+
+/// A note's stored fields before a note type edit remapped them.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct NoteBefore {
+    pub note: NoteId,
+    pub fields: String,
+    pub modified_ms: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -169,6 +187,50 @@ impl UndoStep {
                     "UPDATE notes SET fields = ?2, tags = ?3, modified_ms = ?4 WHERE id = ?1",
                     params![note.0.to_string(), fields, tags, modified_ms],
                 )?;
+            }
+            Self::RestoreNoteType {
+                note_type,
+                notes,
+                before,
+                ordinals,
+                remove_cards,
+            } => {
+                let current = crate::agent::note_type_for(tx, note_type.id)?;
+                let only_text = current.fields.len() == note_type.fields.len()
+                    && current.templates.len() == note_type.templates.len()
+                    && before.is_empty()
+                    && ordinals.is_empty()
+                    && remove_cards.is_empty();
+                if !only_text {
+                    let mut stmt = tx.tx.prepare("SELECT id FROM notes WHERE note_type = ?1")?;
+                    let now: Vec<String> = stmt
+                        .query_map([note_type.id.0.to_string()], |r| r.get(0))?
+                        .collect::<rusqlite::Result<_>>()?;
+                    let then: HashSet<String> = notes.iter().map(|n| n.0.to_string()).collect();
+                    if now.iter().any(|n| !then.contains(n)) {
+                        return Err(StoreError::Undo(
+                            "notes of this type were added since; undo or delete them first".into(),
+                        ));
+                    }
+                }
+                for c in remove_cards {
+                    let c = c.0.to_string();
+                    tx.tx.execute("DELETE FROM revlog WHERE card = ?1", [&c])?;
+                    tx.tx.execute("DELETE FROM cards WHERE id = ?1", [&c])?;
+                }
+                for (card, ordinal) in ordinals {
+                    tx.tx.execute(
+                        "UPDATE cards SET ordinal = ?2 WHERE id = ?1",
+                        params![card.0.to_string(), ordinal],
+                    )?;
+                }
+                for b in before {
+                    tx.tx.execute(
+                        "UPDATE notes SET fields = ?2, modified_ms = ?3 WHERE id = ?1",
+                        params![b.note.0.to_string(), b.fields, b.modified_ms],
+                    )?;
+                }
+                tx.update_note_type(note_type)?;
             }
             Self::RestoreCards { cards } => {
                 for c in cards {
@@ -301,7 +363,7 @@ fn touched(conn: &Connection, ops: &[Op], undo: Option<&str>) -> Result<HashSet<
             Op::SetDeckConfig { config } => {
                 keys.insert(format!("config:{}", config.id.0));
             }
-            Op::CreateNoteType { note_type } => {
+            Op::CreateNoteType { note_type } | Op::UpdateNoteType { note_type, .. } => {
                 keys.insert(format!("note_type:{}", note_type.id.0));
             }
             Op::Import(_) | Op::Undo { .. } => {}
@@ -312,8 +374,21 @@ fn touched(conn: &Connection, ops: &[Op], undo: Option<&str>) -> Result<HashSet<
         && let Ok(steps) = serde_json::from_str::<UndoSteps>(undo)
     {
         for step in steps.steps {
-            if let UndoStep::RestoreNote { remove_cards, .. } = step {
-                keys.extend(remove_cards.iter().map(|c| format!("card:{}", c.0)));
+            match step {
+                UndoStep::RestoreNote { remove_cards, .. } => {
+                    keys.extend(remove_cards.iter().map(|c| format!("card:{}", c.0)));
+                }
+                UndoStep::RestoreNoteType {
+                    before,
+                    ordinals,
+                    remove_cards,
+                    ..
+                } => {
+                    keys.extend(before.iter().map(|b| format!("note:{}", b.note.0)));
+                    keys.extend(ordinals.iter().map(|(c, _)| format!("card:{}", c.0)));
+                    keys.extend(remove_cards.iter().map(|c| format!("card:{}", c.0)));
+                }
+                _ => {}
             }
         }
     }
@@ -393,7 +468,39 @@ impl Collection {
         let Some(row) = load(&self.store.conn, id)? else {
             return Ok(None);
         };
-        let lines = self.describe_all(&row.ops);
+        let mut lines = self.describe_all(&row.ops);
+        // A note type edit is described against the note type as it was
+        // before; once applied, that is only in the undo data.
+        if row.status == ChangeStatus::Applied.as_str()
+            && let Some(steps) = row
+                .undo
+                .as_deref()
+                .and_then(|u| serde_json::from_str::<UndoSteps>(u).ok())
+        {
+            for (line, op) in lines.iter_mut().zip(&row.ops) {
+                if let Op::UpdateNoteType {
+                    note_type,
+                    field_map,
+                    template_map,
+                } = op
+                    && let Some(old) = steps.steps.iter().find_map(|s| match s {
+                        UndoStep::RestoreNoteType { note_type: old, .. }
+                            if old.id == note_type.id =>
+                        {
+                            Some(old)
+                        }
+                        _ => None,
+                    })
+                {
+                    *line = crate::note_types::describe_update(
+                        Some(old),
+                        note_type,
+                        field_map,
+                        template_map,
+                    );
+                }
+            }
+        }
         let summary = match lines.len() {
             0 => "Empty change".to_owned(),
             1 => lines[0].clone(),

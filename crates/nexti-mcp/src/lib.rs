@@ -216,6 +216,81 @@ pub struct PreviewArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+pub struct NoteTypeArgs {
+    /// Note type name (or id).
+    pub note_type: String,
+}
+
+/// A change to a note type. Anything left out stays as it is.
+#[derive(Deserialize, JsonSchema)]
+pub struct EditNoteTypeArgs {
+    /// Note type name (or id).
+    pub note_type: String,
+    /// New name for the note type.
+    pub name: Option<String>,
+    /// All fields, in their new order. Each keeps the contents of the
+    /// current field named in `from` (or with the same name); a new name
+    /// makes an empty field; a field left out is removed with its contents.
+    /// Renaming a field updates the templates that use it.
+    pub fields: Option<Vec<FieldArg>>,
+    /// All card templates, in their new order. Each continues the current
+    /// template named in `from` (or with the same name), keeping its cards;
+    /// a new name makes a new card type. Cloze types have one template.
+    pub templates: Option<Vec<TemplateArg>>,
+    /// New CSS shared by every card of this type.
+    pub css: Option<String>,
+    /// For preview_note_type_edit: a note of this type to render.
+    pub sample_note: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct FieldArg {
+    pub name: String,
+    pub from: Option<String>,
+    pub description: Option<String>,
+    pub sticky: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct TemplateArg {
+    pub name: String,
+    pub from: Option<String>,
+    /// Front template HTML (default: unchanged).
+    pub front: Option<String>,
+    /// Back template HTML (default: unchanged).
+    pub back: Option<String>,
+}
+
+impl EditNoteTypeArgs {
+    fn edit(&self) -> nexti_store::NoteTypeEdit {
+        nexti_store::NoteTypeEdit {
+            name: self.name.clone(),
+            fields: self.fields.as_ref().map(|fs| {
+                fs.iter()
+                    .map(|f| nexti_store::FieldEdit {
+                        name: f.name.clone(),
+                        from: f.from.clone(),
+                        description: f.description.clone(),
+                        sticky: f.sticky,
+                    })
+                    .collect()
+            }),
+            templates: self.templates.as_ref().map(|ts| {
+                ts.iter()
+                    .map(|t| nexti_store::TemplateEdit {
+                        name: t.name.clone(),
+                        from: t.from.clone(),
+                        front: t.front.clone(),
+                        back: t.back.clone(),
+                    })
+                    .collect()
+            }),
+            css: self.css.clone(),
+        }
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
 pub struct OcclusionArgs {
     /// The masks, as fractions (0 to 1) of the image's width and height.
     pub masks: Vec<MaskArg>,
@@ -430,6 +505,89 @@ impl NextiMcp {
         let col = &*guard;
         who.need(Scope::Read)?;
         json(&schema(col)?)
+    }
+
+    #[tool(
+        description = "Get one note type in full: fields (with descriptions), card templates (front and back HTML, and how many cards each has), CSS and how many notes use it. Read this before edit_note_type."
+    )]
+    async fn get_note_type(
+        &self,
+        Parameters(a): Parameters<NoteTypeArgs>,
+        ctx: RequestContext<RoleServer>,
+    ) -> Result<String, String> {
+        let (shared, who) = self.session(&ctx)?;
+        let guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+        let col = &*guard;
+        who.need(Scope::Read)?;
+        let nt = col.note_type(&a.note_type).map_err(err)?;
+        let usage = col.note_type_usage(nt.id).map_err(err)?;
+        json(&serde_json::json!({
+            "id": nt.id.0.to_string(),
+            "name": nt.name,
+            "kind": if nt.kind == NoteTypeKind::Cloze { "cloze" } else { "standard" },
+            "fields": nt.fields.iter().map(|f| serde_json::json!({
+                "name": f.name, "description": f.description, "sticky": f.sticky,
+            })).collect::<Vec<_>>(),
+            "templates": nt.templates.iter().enumerate().map(|(i, t)| serde_json::json!({
+                "name": t.name, "front": t.front, "back": t.back,
+                "cards": usage.cards.get(i).copied().unwrap_or(0),
+            })).collect::<Vec<_>>(),
+            "css": nt.css,
+            "notes": usage.notes,
+        }))
+    }
+
+    #[tool(
+        description = "Render the cards a note would make if a note type were edited as given (same arguments as edit_note_type), without saving anything. Uses sample_note, or else the type's most recently changed note."
+    )]
+    async fn preview_note_type_edit(
+        &self,
+        Parameters(a): Parameters<EditNoteTypeArgs>,
+        ctx: RequestContext<RoleServer>,
+    ) -> Result<String, String> {
+        let (shared, who) = self.session(&ctx)?;
+        let guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+        let col = &*guard;
+        who.need(Scope::Read)?;
+        let sample = a
+            .sample_note
+            .as_deref()
+            .map(parse_id)
+            .transpose()?
+            .map(NoteId);
+        if let Some(id) = sample {
+            let view = col.note(id).map_err(err)?;
+            if !view.decks.iter().all(|d| who.sees_deck(d)) {
+                return Err("no such note".into());
+            }
+        }
+        let cards = col
+            .preview_note_type_edit(&a.note_type, &a.edit(), sample)
+            .map_err(err)?;
+        json(
+            &cards
+                .iter()
+                .map(|c| serde_json::json!({"question": c.question, "answer": c.answer}))
+                .collect::<Vec<_>>(),
+        )
+    }
+
+    #[tool(
+        description = "Change a note type: rename it; add, remove, rename or reorder fields; add, remove, rename, reorder or rewrite card templates; change its CSS. List fields and templates whole, in order. Every note of the type changes with it, so check with preview_note_type_edit first. A template that still has cards cannot be removed. Creates a proposal the user accepts (or applies at once in Auto mode)."
+    )]
+    async fn edit_note_type(
+        &self,
+        Parameters(a): Parameters<EditNoteTypeArgs>,
+        ctx: RequestContext<RoleServer>,
+    ) -> Result<String, String> {
+        let (shared, who) = self.session(&ctx)?;
+        let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+        let col = &mut *guard;
+        who.need(Scope::Edit)?;
+        let op = col
+            .update_note_type_op(&a.note_type, &a.edit())
+            .map_err(err)?;
+        submit(col, &who, vec![op], false, None)
     }
 
     #[tool(

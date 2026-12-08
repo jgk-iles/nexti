@@ -5,6 +5,7 @@ import { call, invoke, notify } from '../tauri';
 import type { BrowseNote, BrowseResult, BrowseRow } from '../types';
 import { plural } from '../util';
 import { refresh } from './app';
+import { editNote } from './editor';
 
 export async function loadBrowse(): Promise<void> {
   const b = getState().browse;
@@ -159,6 +160,13 @@ export function tagsPrompt(remove: boolean): void {
 }
 
 /** Keys on the browse screen (when not typing); true when handled. */
+/** Open the focused card's note in the editor. */
+export function editFocused(): void {
+  const b = getState().browse;
+  const row = b.rows[b.focus] ?? selectedRows(b)[0];
+  if (row) editNote(row.note);
+}
+
 export function browseKey(e: KeyboardEvent): boolean {
   const key = e.key;
   if (key === 'j' || key === 'ArrowDown') { e.preventDefault(); moveFocus(1, e.shiftKey); return true; }
@@ -167,6 +175,7 @@ export function browseKey(e: KeyboardEvent): boolean {
   if (key === 's') { toggleSuspend(); return true; }
   if (key === 'm') { e.preventDefault(); moveCardsPrompt(); return true; }
   if (key === 't') { e.preventDefault(); tagsPrompt(false); return true; }
+  if (key === 'e' || key === 'Enter') { e.preventDefault(); editFocused(); return true; }
   if ((e.ctrlKey || e.metaKey) && key === 'a') { e.preventDefault(); selectAll(); return true; }
   return false;
 }
