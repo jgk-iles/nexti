@@ -258,3 +258,21 @@ export interface NoteTypeEdit {
   css: string;
 }
 export interface NoteTypePreview { cards: PreviewCard[]; summary: string; ok: boolean }
+
+/** Answers per study day for one year (nexti-core calendar.rs). */
+export interface ReviewCalendar {
+  year: number;
+  first_year: number;
+  this_year: number;
+  /** 1 January, YYYY-MM-DD. */
+  start: string;
+  /** Weekday of 1 January, 0 = Monday. */
+  start_weekday: number;
+  days: number[];
+  today: number | null;
+  year_stats: { reviews: number; days_studied: number; days_elapsed: number; daily_average: number; studied_share: number };
+  longest_streak: number;
+  current_streak: number;
+  today_reviews: number;
+  today_ms: number;
+}

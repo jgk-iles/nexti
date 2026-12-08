@@ -1,0 +1,73 @@
+/* Review heatmap (components/Heatmap.tsx). Sized from its own width with
+   container units: squares grow to fill wide panes and stop at 10px, below
+   which the grid scrolls sideways (pinned to today). One accent, five
+   steps; empty days use the raised surface so the grid reads in both
+   themes. */
+.heatmap {
+  container-type: inline-size;
+  display: flex; flex-direction: column; gap: 12px;
+  padding: 20px 24px; border-radius: 14px; background: var(--surface);
+  margin-bottom: 16px;
+}
+.hm-head { display: flex; align-items: center; gap: 12px; }
+.hm-today { flex: 1; min-width: 0; font-size: 14px; color: var(--text); }
+.hm-years { display: flex; align-items: center; gap: 4px; }
+.hm-year { min-width: 44px; text-align: center; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.hm-step {
+  width: var(--hit, 32px); height: var(--hit, 32px); border-radius: 8px; border: 0; background: transparent;
+  color: var(--muted); display: inline-flex; align-items: center; justify-content: center; transition: background 120ms;
+}
+.hm-step:hover:not(:disabled) { background: var(--raised); color: var(--text); }
+.hm-step:disabled { opacity: .35; }
+.hm-step svg { width: 16px; height: 16px; }
+
+.heatmap {
+  /* 53 weeks + labels; never smaller than 10px a square. */
+  --gap: 3px;
+  --cell: clamp(10px, calc((100cqi - 32px) / 53 - var(--gap)), 18px);
+}
+.hm-body { display: flex; gap: 6px; min-width: 0; }
+.hm-rows {
+  display: grid; grid-template-rows: 14px repeat(7, var(--cell)); row-gap: var(--gap);
+  font-size: 10px; line-height: var(--cell); color: var(--subtle); width: 26px; flex: none;
+}
+.hm-scroll { overflow-x: auto; overflow-y: hidden; min-width: 0; scrollbar-width: thin; padding-bottom: 2px; }
+.hm-grid {
+  display: grid; gap: var(--gap);
+  grid-template-columns: repeat(var(--weeks), var(--cell));
+  grid-template-rows: 14px repeat(7, var(--cell));
+}
+.hm-month { grid-row: 1; font-size: 10px; line-height: 14px; color: var(--subtle); white-space: nowrap; }
+.hm-day { display: block; width: var(--cell); height: var(--cell); border-radius: 3px; background: var(--raised); }
+.hm-day.l1 { background: color-mix(in srgb, var(--accent) 28%, var(--raised)); }
+.hm-day.l2 { background: color-mix(in srgb, var(--accent) 50%, var(--raised)); }
+.hm-day.l3 { background: color-mix(in srgb, var(--accent) 74%, var(--raised)); }
+.hm-day.l4 { background: var(--accent); }
+.hm-day.is-future { background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
+.hm-day.is-today { box-shadow: 0 0 0 1.5px var(--surface), 0 0 0 3px var(--text); }
+.hm-grid .hm-day:hover { outline: 1px solid var(--text); outline-offset: 1px; }
+
+.hm-foot { display: flex; align-items: center; gap: 12px; font-size: 12px; color: var(--muted); min-height: 16px; }
+.hm-caption { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.hm-legend { display: inline-flex; align-items: center; gap: 3px; color: var(--subtle); }
+.hm-legend .hm-day { width: 10px; height: 10px; border-radius: 2px; }
+.hm-legend .hm-day:first-child { margin-left: 4px; }
+.hm-legend .hm-day:last-child { margin-right: 4px; }
+
+.hm-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.hm-stat {
+  display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 10px; background: var(--base);
+}
+.hm-stat .label { font-size: 12px; color: var(--muted); }
+.hm-stat b { font-size: 18px; font-weight: 600; color: var(--accent-text); font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+.hm-stat .hint { font-size: 11px; color: var(--subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+@container (max-width: 560px) {
+  .heatmap { padding: 16px; }
+  .hm-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hm-legend { display: none; }
+}
+@container (max-width: 380px) {
+  .hm-head { flex-wrap: wrap; }
+  .hm-today { flex-basis: 100%; }
+}

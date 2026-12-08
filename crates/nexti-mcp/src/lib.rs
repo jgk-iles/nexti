@@ -137,6 +137,12 @@ pub struct MarkTypedArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+pub struct CalendarArgs {
+    /// Calendar year (default: this year; clamped to years with reviews).
+    pub year: Option<i32>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 pub struct CardIdArgs {
     /// A card id (from review_next, or search).
     pub card_id: String,
@@ -633,6 +639,22 @@ impl NextiMcp {
         let col = &*guard;
         who.need(Scope::Read)?;
         json(&col.stats(now()).map_err(err)?)
+    }
+
+    #[tool(
+        description = "Review calendar for one year: answers per study day (from 1 January), days studied, daily average, longest and current streak, and today's reviews and time."
+    )]
+    async fn review_calendar(
+        &self,
+        Parameters(a): Parameters<CalendarArgs>,
+        ctx: RequestContext<RoleServer>,
+    ) -> Result<String, String> {
+        let (shared, who) = self.session(&ctx)?;
+        let guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+        let col = &*guard;
+        who.need(Scope::Read)?;
+        // Compact JSON: a year is 365 numbers.
+        serde_json::to_string(&col.review_calendar(a.year, now()).map_err(err)?).map_err(err)
     }
 
     #[tool(

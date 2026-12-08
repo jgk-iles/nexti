@@ -8,6 +8,7 @@ import './styles/editor.css';
 import './styles/occlusion.css';
 import './styles/notetypes.css';
 import './styles/chrome.css';
+import './styles/heatmap.css';
 import { App } from './App';
 import { poll, refresh } from './actions/app';
 import { startChrome, themeChanged } from './actions/chrome';

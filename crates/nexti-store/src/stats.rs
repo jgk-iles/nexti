@@ -240,4 +240,25 @@ impl Collection {
             targets,
         })
     }
+
+    /// Answers per day for one calendar year (`None` = this year), with
+    /// streaks and today's study time: the heatmap under the deck list.
+    pub fn review_calendar(
+        &self,
+        year: Option<i32>,
+        now: OffsetDateTime,
+    ) -> Result<nexti_core::calendar::ReviewCalendar> {
+        let clock = self.clock();
+        let mut totals: std::collections::BTreeMap<i64, nexti_core::calendar::DayTotal> =
+            Default::default();
+        for r in self.store.reviews()? {
+            if r.rating.is_none() || r.kind == ReviewKind::Manual {
+                continue;
+            }
+            let t = totals.entry(clock.day(r.reviewed_at)).or_default();
+            t.reviews += 1;
+            t.ms += r.taken_ms as u64;
+        }
+        Ok(nexti_core::calendar::build(&totals, year, &clock, now))
+    }
 }
