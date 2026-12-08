@@ -8,10 +8,11 @@ const HINTS: Record<Screen, [string, string][]> = {
   add: [['Ctrl Enter', 'add'], ['Tab', 'accept suggestion'], ['Esc', 'dismiss / back']],
   proposals: [['J K', 'move'], ['Enter', 'accept'], ['X', 'reject'], ['Space', 'flip'], ['A', 'accept all'], ['Esc', 'back']],
   history: [['J K', 'move'], ['Z', 'undo'], ['Esc', 'back']],
+  notetypes: [['Esc', 'back']],
   tokens: [['Esc', 'back']],
   sync: [['Esc', 'back']],
   agents: [['Esc', 'back']],
-  browse: [['J K', 'move'], ['Shift', 'extend'], ['/', 'search'], ['S', 'suspend'], ['M', 'move'], ['T', 'tag'], ['Esc', 'back']],
+  browse: [['J K', 'move'], ['Shift', 'extend'], ['/', 'search'], ['E', 'edit'], ['S', 'suspend'], ['M', 'move'], ['T', 'tag'], ['Esc', 'back']],
   pair: [['Enter', 'send'], ['Shift Enter', 'new line'], ['Esc', 'stop / back']],
   study: [],
 };

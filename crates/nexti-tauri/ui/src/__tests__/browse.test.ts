@@ -3,7 +3,7 @@ import { dueText, sortRows } from '../actions/browse';
 import type { BrowseRow } from '../types';
 
 const row = (card: number, sort_field: string, extra: Partial<BrowseRow> = {}): BrowseRow => ({
-  card, note: card, sort_field, card_name: 'Card 1', deck: 'D', due: null, state: 'review', queue: 'active',
+  card, note: String(card), sort_field, card_name: 'Card 1', deck: 'D', due: null, state: 'review', queue: 'active',
   interval_days: 1, difficulty: null, tags: [], ...extra,
 });
 

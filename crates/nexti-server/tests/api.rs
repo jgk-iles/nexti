@@ -841,3 +841,72 @@ async fn accounts_and_oauth_sign_in() {
     assert_eq!(s, StatusCode::UNAUTHORIZED);
     assert!(dir.path().join("users").read_dir().unwrap().count() == 2);
 }
+
+#[tokio::test]
+async fn edit_a_note_type() {
+    let (srv, mut admin) = server(1000);
+    let (_, reader) = admin
+        .create_token("reader", scopes(&[Scope::Read]), vec![])
+        .unwrap();
+    let (_, editor) = admin
+        .create_token("editor", scopes(&[Scope::Read, Scope::Edit]), vec![])
+        .unwrap();
+    let (s, nt) = srv
+        .call("GET", "/v1/note-types/Basic", Some(&reader), None)
+        .await;
+    assert_eq!(s, StatusCode::OK, "{nt}");
+    assert_eq!(nt["fields"][1]["name"], "Back");
+    assert!(nt["notes"].as_u64().unwrap() > 0);
+    assert!(nt["templates"][0]["cards"].as_u64().unwrap() > 0);
+
+    let change = json!({"fields": [{"name": "Front"}, {"name": "Meaning", "from": "Back"}]});
+    let (s, cards) = srv
+        .call(
+            "POST",
+            "/v1/note-types/Basic/preview",
+            Some(&reader),
+            Some(change.clone()),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{cards}");
+    assert!(!cards[0]["question"].as_str().unwrap().is_empty());
+
+    let (s, _) = srv
+        .call(
+            "PATCH",
+            "/v1/note-types/Basic",
+            Some(&reader),
+            Some(change.clone()),
+        )
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, out) = srv
+        .call("PATCH", "/v1/note-types/Basic", Some(&editor), Some(change))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{out}");
+    assert_eq!(out["status"], "proposed");
+    assert!(
+        out["summary"][0]
+            .as_str()
+            .unwrap()
+            .contains("rename 1 field")
+    );
+    // Not applied until the user accepts.
+    assert_eq!(admin.note_type("Basic").unwrap().fields[1].name, "Back");
+
+    let (s, err) = srv
+        .call(
+            "PATCH",
+            "/v1/note-types/Basic",
+            Some(&editor),
+            Some(json!({"fields": []})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        err["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("at least one field")
+    );
+}

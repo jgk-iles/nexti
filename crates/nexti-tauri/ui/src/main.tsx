@@ -6,6 +6,7 @@ import { createRoot } from 'react-dom/client';
 import './styles/app.css';
 import './styles/editor.css';
 import './styles/occlusion.css';
+import './styles/notetypes.css';
 import './styles/chrome.css';
 import './styles/feedback.css';
 import { App } from './App';

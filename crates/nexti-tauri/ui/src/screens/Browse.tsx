@@ -1,7 +1,7 @@
 // Browse: search every card, see them in a table, and act on many at once.
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
-  clickRow, dueText, moveCardsPrompt, moveFocus, search, setSort, tagsPrompt, toggleSuspend,
+  clickRow, dueText, editFocused, moveCardsPrompt, moveFocus, search, setSort, tagsPrompt, toggleSuspend,
 } from '../actions/browse';
 import { Kbd } from '../components/common';
 import { setState, useStore, type Prompt } from '../store';
@@ -72,6 +72,7 @@ export function Browse() {
     <div className="toolbar">
       <div className="title">Browse</div>
       <div className="bactions">
+        <button className="btn" disabled={b.focus < 0 && !n} onClick={editFocused}>Edit <Kbd k="E" /></button>
         <button className="btn" disabled={!n} onClick={toggleSuspend}>Suspend <Kbd k="S" /></button>
         <button className="btn" disabled={!n} onClick={moveCardsPrompt}>Move <Kbd k="M" /></button>
         <button className="btn" disabled={!n} onClick={() => tagsPrompt(false)}>Add tags <Kbd k="T" /></button>
@@ -97,7 +98,7 @@ export function Browse() {
             <div key={r.card}
               className={'brow' + (b.sel.has(r.card) ? ' sel' : '') + (i === b.focus ? ' focus' : '') +
                 (r.queue === 'suspended' ? ' suspended' : '') + (r.queue.startsWith('buried') ? ' buried' : '')}
-              onClick={(e) => clickRow(i, e)}>
+              onClick={(e) => clickRow(i, e)} onDoubleClick={editFocused}>
               {COLUMNS.map((c) => (
                 <div key={c.key} className={c.cls} title={c.key === 'sort_field' ? r.sort_field : undefined}>
                   {c.fmt ? c.fmt(r) : String(r[c.key] ?? '')}
@@ -109,7 +110,10 @@ export function Browse() {
       </div>
       {b.note
         ? <div className="bnote">
-          <div className="muted">{`${b.note.note_type} · ${b.note.decks.join(', ')}`}</div>
+          <div className="bnote-head">
+            <div className="muted grow">{`${b.note.note_type} · ${b.note.decks.join(', ')}`}</div>
+            <button className="btn small" onClick={editFocused}>Edit</button>
+          </div>
           {b.note.fields.map(([k, v]) => (
             <div key={k} className="bfield">
               <div className="muted">{k}</div>

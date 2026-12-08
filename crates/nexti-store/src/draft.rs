@@ -20,6 +20,9 @@ use crate::{AgentError, AgentResult, Collection, Result, Submitted};
 
 const DRAFT_KEY: &str = "editor:draft";
 const SUGGESTIONS_KEY: &str = "editor:suggestions";
+/// A new note put aside while an existing one is edited, with its
+/// suggestions.
+const STASH_KEY: &str = "editor:stash";
 
 fn invalid(msg: impl Into<String>) -> AgentError {
     AgentError::Op(OpError::Invalid(msg.into()))
@@ -133,6 +136,18 @@ impl Collection {
             return Err(invalid(format!("no deck named {:?}", draft.deck)));
         }
         let previous = self.draft()?;
+        // Which note is being edited is set by `edit_note_in_draft` and
+        // `stop_editing`, never by a save.
+        draft.editing = previous.as_ref().and_then(|p| p.editing);
+        if draft.editing.is_some()
+            && previous
+                .as_ref()
+                .is_some_and(|p| p.note_type != draft.note_type)
+        {
+            return Err(invalid(
+                "the note type of a saved note cannot change in the editor",
+            ));
+        }
         // Values whose field this note type lacks, in the order the previous
         // note type had them (fields are stored by name, so unordered).
         let old_order: Vec<String> = match &previous {
@@ -176,11 +191,87 @@ impl Collection {
         Ok(draft)
     }
 
+    /// Open an existing note in the editor. A new note being written is put
+    /// aside (with its suggestions) and comes back after [`Self::stop_editing`]
+    /// or saving.
+    pub fn edit_note_in_draft(&mut self, id: NoteId) -> AgentResult<Draft> {
+        let note = self.note(id)?;
+        let previous = self.draft()?;
+        if let Some(p) = &previous
+            && p.editing.is_none()
+            && !p.is_blank()
+        {
+            let stash = (p.clone(), self.draft_suggestions()?);
+            self.set_setting(STASH_KEY, &stash)?;
+        }
+        let deck = match note.decks.first() {
+            Some(d) => d.clone(),
+            None => previous
+                .as_ref()
+                .map(|p| p.deck.clone())
+                .unwrap_or_default(),
+        };
+        let draft = Draft {
+            note_type: note.note_type,
+            deck,
+            fields: note.fields,
+            tags: note.tags,
+            editing: Some(id),
+            revision: previous.map_or(0, |p| p.revision) + 1,
+        };
+        self.set_setting(DRAFT_KEY, &draft)?;
+        self.set_setting(SUGGESTIONS_KEY, &Vec::<DraftSuggestion>::new())?;
+        Ok(draft)
+    }
+
+    /// Leave an existing note without saving: the editor goes back to the
+    /// new note put aside, or a fresh one of the same type and deck.
+    pub fn stop_editing(&mut self) -> AgentResult<Draft> {
+        let draft = self
+            .draft()?
+            .ok_or_else(|| invalid("no note is open in the editor"))?;
+        if draft.editing.is_none() {
+            return Ok(draft);
+        }
+        self.restore_new_draft(&draft)
+    }
+
+    /// The new note put aside by `edit_note_in_draft`, or a blank one like
+    /// `from` (same type and deck).
+    fn restore_new_draft(&mut self, from: &Draft) -> AgentResult<Draft> {
+        let stash: Option<(Draft, Vec<DraftSuggestion>)> = self.setting(STASH_KEY)?;
+        self.store
+            .conn
+            .execute("DELETE FROM settings WHERE key = ?1", [STASH_KEY])?;
+        let (mut next, suggestions) = match stash {
+            Some(s) => s,
+            None => {
+                let nt = self.note_type_by_name(&from.note_type)?;
+                let draft = Draft {
+                    note_type: from.note_type.clone(),
+                    deck: from.deck.clone(),
+                    fields: nt
+                        .fields
+                        .iter()
+                        .map(|f| (f.name.clone(), String::new()))
+                        .collect(),
+                    ..Draft::default()
+                };
+                (draft, Vec::new())
+            }
+        };
+        next.editing = None;
+        next.revision = from.revision + 1;
+        self.set_setting(DRAFT_KEY, &next)?;
+        self.set_setting(SUGGESTIONS_KEY, &suggestions)?;
+        Ok(next)
+    }
+
     /// Throw the draft and its suggestions away.
     pub fn discard_draft(&mut self) -> Result<()> {
         self.store.conn.execute(
-            "DELETE FROM settings WHERE key IN (?1, ?2)",
-            params![DRAFT_KEY, SUGGESTIONS_KEY],
+            "DELETE FROM settings WHERE key IN (?1, ?2, ?3)",
+            params![DRAFT_KEY, SUGGESTIONS_KEY, STASH_KEY],
         )?;
         Ok(())
     }
@@ -338,38 +429,59 @@ impl Collection {
             )?],
             Some(id) => {
                 let nt = self.note_type_by_name(&draft.note_type)?;
-                let fields = nt
+                let note = self.note(id)?;
+                let fields: Vec<String> = nt
                     .fields
                     .iter()
                     .map(|f| draft.fields.get(&f.name).cloned().unwrap_or_default())
                     .collect();
-                vec![
-                    Op::UpdateNoteFields { note: id, fields },
-                    Op::SetTags {
+                let mut ops = Vec::new();
+                let changed = nt
+                    .fields
+                    .iter()
+                    .zip(&fields)
+                    .any(|(f, v)| note.fields.get(&f.name) != Some(v));
+                if changed {
+                    ops.push(Op::UpdateNoteFields { note: id, fields });
+                }
+                if clean_tags(&note.tags) != draft.tags {
+                    ops.push(Op::SetTags {
                         note: id,
                         tags: draft.tags.clone(),
-                    },
-                ]
+                    });
+                }
+                ops
             }
         };
-        let submitted = self.submit(
-            ChangeSet {
-                id: ChangeId::new(),
-                actor: Actor::User,
-                ops,
-                idempotency_key: None,
-            },
-            WriteMode::Apply,
-            now,
-        )?;
+        let submitted = if ops.is_empty() {
+            Submitted {
+                change_id: ChangeId::new(),
+                status: "unchanged",
+                summary: Vec::new(),
+            }
+        } else {
+            self.submit(
+                ChangeSet {
+                    id: ChangeId::new(),
+                    actor: Actor::User,
+                    ops,
+                    idempotency_key: None,
+                },
+                WriteMode::Apply,
+                now,
+            )?
+        };
+        if draft.editing.is_some() {
+            let next = self.restore_new_draft(&draft)?;
+            return Ok((submitted, next));
+        }
         let nt = self.note_type_by_name(&draft.note_type)?;
         let next = Draft {
             fields: nt
                 .fields
                 .iter()
                 .map(|f| {
-                    let keep = f.sticky && draft.editing.is_none();
-                    let v = if keep {
+                    let v = if f.sticky {
                         draft.fields.get(&f.name).cloned().unwrap_or_default()
                     } else {
                         String::new()
@@ -377,7 +489,6 @@ impl Collection {
                     (f.name.clone(), v)
                 })
                 .collect(),
-            editing: None,
             ..draft
         };
         self.set_setting(SUGGESTIONS_KEY, &Vec::<DraftSuggestion>::new())?;
@@ -541,6 +652,51 @@ mod tests {
         d.fields.insert("Front".into(), "<b>猫</b>".into());
         col.save_draft(d).unwrap();
         assert_eq!(col.draft_view().unwrap().unwrap().duplicates, [notes[0].id]);
+    }
+
+    #[test]
+    fn editing_a_saved_note_puts_the_new_one_aside() {
+        let mut col = collection();
+        let mut d = col.open_draft(None, Some("Physics")).unwrap();
+        d.fields = map(&[("Front", "g?"), ("Back", "9.8")]);
+        col.save_draft(d).unwrap();
+        col.add_draft(OffsetDateTime::now_utc()).unwrap();
+        let id = col.store().notes().unwrap()[0].id;
+
+        // Half-written new note, then open the saved one.
+        let mut d = col.draft().unwrap().unwrap();
+        d.fields.insert("Front".into(), "Half written".into());
+        col.save_draft(d).unwrap();
+        col.suggest_draft(agent(), map(&[("Back", "idea")]), None, String::new())
+            .unwrap();
+        let d = col.edit_note_in_draft(id).unwrap();
+        assert_eq!(d.editing, Some(id));
+        assert_eq!(d.fields["Front"], "g?");
+        assert!(col.draft_suggestions().unwrap().is_empty());
+
+        // A save cannot drop `editing` or switch the note type.
+        let mut d2 = d.clone();
+        d2.editing = None;
+        d2.fields.insert("Back".into(), "9.81 m/s²".into());
+        assert_eq!(col.save_draft(d2).unwrap().editing, Some(id));
+
+        // Saving changes only what changed, then the new note comes back.
+        let (out, next) = col.add_draft(OffsetDateTime::now_utc()).unwrap();
+        assert_eq!(out.status, "applied");
+        assert_eq!(out.summary.len(), 1, "tags unchanged: {:?}", out.summary);
+        assert_eq!(col.store().notes().unwrap()[0].fields[1], "9.81 m/s²");
+        assert_eq!(next.editing, None);
+        assert_eq!(next.fields["Front"], "Half written");
+        assert_eq!(col.draft_suggestions().unwrap().len(), 1);
+
+        // Unchanged save and leaving without saving.
+        col.edit_note_in_draft(id).unwrap();
+        let (out, _) = col.add_draft(OffsetDateTime::now_utc()).unwrap();
+        assert_eq!(out.status, "unchanged");
+        col.edit_note_in_draft(id).unwrap();
+        let back = col.stop_editing().unwrap();
+        assert_eq!(back.editing, None);
+        assert_eq!(back.fields["Front"], "Half written");
     }
 
     #[test]

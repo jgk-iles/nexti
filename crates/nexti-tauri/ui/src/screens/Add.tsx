@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { importPackage } from '../actions/app';
 import {
-  QUICK_ACTIONS, addNote, changeChoice, clearNote, flipPreview, pickType, registerField, registerFieldsRoot,
+  QUICK_ACTIONS, addNote, changeChoice, clearNote, flipPreview, stopEditing, pickType, registerField, registerFieldsRoot,
   registerPanelInput, registerTags, resolveField, scheduleSave, sendFromPanel, sendPreview, setFocused,
   showPreviewCard, suggestionFor, togglePanel,
 } from '../actions/editor';
@@ -240,20 +240,23 @@ export function Add() {
   const n = v.suggestions.length;
   const status = n
     ? `${n === 1 ? v.suggestions[0].who : n + ' agents'} suggested changes`
-    : (pair?.ready ? `${pair.agent} can see this note` : 'Draft saved');
+    : (pair?.ready ? `${pair.agent} can see this note` : (v.draft.editing ? 'Saved note: changes apply when you save' : 'Draft saved'));
   const hasOcclusionType = e.choices.note_types.some((t) => t.occlusion);
+  const editing = !!v.draft.editing;
   return <>
     <section className="ed-main">
       <div className="toolbar">
-        <div className="title">Add</div>
+        <div className="title">{editing ? 'Edit note' : 'Add'}</div>
         <label className="ed-label">Type
-          <select className="ed-select" aria-label="Note type" value={v.draft.note_type} onChange={(ev) => pickType(ev.target.value)}>
+          <select className="ed-select" aria-label="Note type" value={v.draft.note_type} disabled={editing}
+            title={editing ? 'A saved note keeps its note type' : undefined} onChange={(ev) => pickType(ev.target.value)}>
             {e.choices.note_types.map((t) => <option key={t.name} value={t.name}>{t.name}</option>)}
             {hasOcclusionType ? null : <option value="#io">Image Occlusion (add)</option>}
           </select>
         </label>
         <label className="ed-label">Deck
-          <select className="ed-select" aria-label="Deck" value={v.draft.deck} onChange={(ev) => changeChoice('deck', ev.target.value)}>
+          <select className="ed-select" aria-label="Deck" value={v.draft.deck} disabled={editing}
+            title={editing ? 'Move cards to another deck from Browse (M)' : undefined} onChange={(ev) => changeChoice('deck', ev.target.value)}>
             {e.choices.decks.map((d) => <option key={d} value={d}>{d.replaceAll('::', ' / ')}</option>)}
           </select>
         </label>
@@ -274,9 +277,11 @@ export function Add() {
       <div className="ed-actions">
         <span className="ed-keys"><Kbd k="Ctrl" /> <Kbd k="B" /> bold · <Kbd k="Ctrl" /> <Kbd k="Shift" /> <Kbd k="C" /> cloze · <Kbd k="Ctrl" /> <Kbd k="P" /> flip preview</span>
         <div className="grow" />
-        <button className="btn" onClick={clearNote}>Clear</button>
+        {editing
+          ? <button className="btn" onClick={stopEditing}>Cancel<Kbd k="Esc" /></button>
+          : <button className="btn" onClick={clearNote}>Clear</button>}
         <button className="btn primary" disabled={!v.cards} onClick={addNote}>
-          {v.draft.editing ? 'Save' : (v.cards > 1 ? `Add ${v.cards} cards` : 'Add')}<Kbd k="Ctrl Enter" />
+          {editing ? 'Save' : (v.cards > 1 ? `Add ${v.cards} cards` : 'Add')}<Kbd k="Ctrl Enter" />
         </button>
       </div>
     </section>

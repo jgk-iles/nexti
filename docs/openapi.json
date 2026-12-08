@@ -539,6 +539,180 @@
         ]
       }
     },
+    "/v1/note-types/{id}": {
+      "get": {
+        "tags": [
+          "notes"
+        ],
+        "operationId": "get_note_type",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Note type id or name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoteTypeDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "notes"
+        ],
+        "operationId": "edit_note_type",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Note type id or name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoteTypeChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/note-types/{id}/preview": {
+      "post": {
+        "tags": [
+          "notes"
+        ],
+        "operationId": "preview_note_type",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Note type id or name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "note",
+            "in": "path",
+            "description": "A note of this type to show (default: the most recently changed).",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoteTypeChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CardPreview"
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/v1/notes": {
       "get": {
         "tags": [
@@ -1419,6 +1593,25 @@
           }
         }
       },
+      "CardPreview": {
+        "type": "object",
+        "required": [
+          "question",
+          "answer",
+          "css"
+        ],
+        "properties": {
+          "answer": {
+            "type": "string"
+          },
+          "css": {
+            "type": "string"
+          },
+          "question": {
+            "type": "string"
+          }
+        }
+      },
       "ChangeOut": {
         "type": "object",
         "required": [
@@ -1531,6 +1724,55 @@
           },
           "message": {
             "type": "string"
+          }
+        }
+      },
+      "FieldChange": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The current field whose contents it keeps."
+          },
+          "name": {
+            "type": "string"
+          },
+          "sticky": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        }
+      },
+      "FieldOut": {
+        "type": "object",
+        "required": [
+          "name",
+          "description",
+          "sticky"
+        ],
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "sticky": {
+            "type": "boolean"
           }
         }
       },
@@ -1812,6 +2054,89 @@
           }
         }
       },
+      "NoteTypeChange": {
+        "type": "object",
+        "description": "A change to a note type. Anything left out stays as it is. Fields and\ntemplates are listed whole, in their new order; each keeps the contents\nof the current one named in `from` (or with the same name), and a new\nname makes a new one. Renaming a field updates the templates that use it.",
+        "properties": {
+          "css": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fields": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/FieldChange"
+            }
+          },
+          "mode": {
+            "$ref": "#/components/schemas/Mode"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "templates": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/TemplateChange"
+            }
+          }
+        }
+      },
+      "NoteTypeDetail": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "fields",
+          "templates",
+          "css",
+          "notes"
+        ],
+        "properties": {
+          "css": {
+            "type": "string"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldOut"
+            }
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "\"standard\" or \"cloze\"."
+          },
+          "name": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "integer",
+            "description": "Notes of this type.",
+            "minimum": 0
+          },
+          "templates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TemplateOut"
+            }
+          }
+        }
+      },
       "NoteTypeOut": {
         "type": "object",
         "required": [
@@ -2004,6 +2329,61 @@
           "suspend": {
             "type": "boolean",
             "description": "true to suspend, false to unsuspend."
+          }
+        }
+      },
+      "TemplateChange": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "back": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The current template it continues, keeping its cards."
+          },
+          "front": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "TemplateOut": {
+        "type": "object",
+        "required": [
+          "name",
+          "front",
+          "back",
+          "cards"
+        ],
+        "properties": {
+          "back": {
+            "type": "string"
+          },
+          "cards": {
+            "type": "integer",
+            "description": "Cards made from this template.",
+            "minimum": 0
+          },
+          "front": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },

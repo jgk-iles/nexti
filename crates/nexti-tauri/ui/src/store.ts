@@ -9,7 +9,8 @@ import type {
 import type { Run } from './feedback/run';
 
 export type Screen =
-  | 'decks' | 'study' | 'add' | 'browse' | 'proposals' | 'history' | 'tokens' | 'sync' | 'agents' | 'pair';
+  | 'decks' | 'study' | 'add' | 'browse' | 'proposals' | 'history' | 'tokens' | 'sync' | 'agents' | 'pair'
+  | 'notetypes';
 
 /** What the card iframe is told to show (see the nexti:// card.html shell). */
 export interface CardMessage {

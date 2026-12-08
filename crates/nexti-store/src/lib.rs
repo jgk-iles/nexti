@@ -84,6 +84,7 @@ mod collection;
 mod draft;
 mod history;
 mod media;
+mod note_types;
 mod search;
 mod stats;
 mod sync;
@@ -93,6 +94,7 @@ pub use browse::{Browse, BrowseRow};
 pub use collection::{Collection, DeckSummary, DueCountsView, StudyCard};
 pub use draft::{DraftField, DraftView, Suggested};
 pub use history::{HistoryEntry, actor_label};
+pub use note_types::{FieldEdit, NoteTypeEdit, NoteTypeUsage, TemplateEdit};
 pub use stats::{OptimizeOutcome, Stats};
 pub use sync::{PullPage, PushOutcome, SYNC_TABLES, SyncRow, SyncTarget, safe_media_name};
 pub use tokens::{Scope, TokenInfo};
@@ -483,6 +485,25 @@ impl Tx<'_> {
                     NoteTypeKind::Standard => "standard",
                     NoteTypeKind::Cloze => "cloze",
                 },
+                serde_json::to_string(&nt.fields)?,
+                serde_json::to_string(&nt.templates)?,
+                nt.css,
+                nt.sort_field,
+                serde_json::to_string(&nt.latex)?,
+            ])?;
+        Ok(())
+    }
+
+    /// Replace a note type's definition (same id and kind).
+    pub fn update_note_type(&self, nt: &NoteType) -> Result<()> {
+        self.tx
+            .prepare_cached(
+                "UPDATE note_types SET name = ?2, fields = ?3, templates = ?4, css = ?5,
+                 sort_field = ?6, latex = ?7 WHERE id = ?1",
+            )?
+            .execute(params![
+                nt.id.0.to_string(),
+                nt.name,
                 serde_json::to_string(&nt.fields)?,
                 serde_json::to_string(&nt.templates)?,
                 nt.css,

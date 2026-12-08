@@ -137,6 +137,26 @@ pub fn editor_open(state: State<AppState>, deck: Option<String>) -> CmdResult<Op
     view(&inner.col)
 }
 
+/// Open a saved note in the editor (from the browser). A new note being
+/// written is put aside until the edit is saved or left.
+#[tauri::command]
+pub fn editor_edit(
+    state: State<AppState>,
+    note: nexti_core::NoteId,
+) -> CmdResult<Option<EditorView>> {
+    let mut inner = state.inner.lock().unwrap();
+    inner.col.edit_note_in_draft(note).map_err(err)?;
+    view(&inner.col)
+}
+
+/// Leave a saved note without saving; the new note put aside comes back.
+#[tauri::command]
+pub fn editor_stop_editing(state: State<AppState>) -> CmdResult<Option<EditorView>> {
+    let mut inner = state.inner.lock().unwrap();
+    inner.col.stop_editing().map_err(err)?;
+    view(&inner.col)
+}
+
 /// The draft as it stands (after an agent changed it).
 #[tauri::command]
 pub fn editor_state(state: State<AppState>) -> CmdResult<Option<EditorView>> {
@@ -180,11 +200,12 @@ pub fn editor_add(state: State<AppState>) -> CmdResult<Added> {
     let mut inner = state.inner.lock().unwrap();
     let editing = inner.col.draft().map_err(err)?.and_then(|d| d.editing);
     let cards = inner.col.draft_view().map_err(err)?.map_or(0, |v| v.cards);
-    let (_, next) = inner
+    let (out, next) = inner
         .col
         .add_draft(OffsetDateTime::now_utc())
         .map_err(err)?;
     let line = match editing {
+        Some(_) if out.status == "unchanged" => "No changes to save.".to_owned(),
         Some(_) => "Saved the note.".to_owned(),
         None => format!(
             "Added to {}: {cards} card{}.",
@@ -219,6 +240,18 @@ pub struct PreviewCard {
     css: String,
     nexti_style: bool,
     ord: u32,
+}
+
+impl PreviewCard {
+    pub fn new(c: nexti_core::render::RenderedCard, ord: u32) -> Self {
+        Self {
+            nexti_style: is_stock_css(&c.css),
+            question: c.question,
+            answer: c.answer,
+            css: c.css,
+            ord,
+        }
+    }
 }
 
 /// The cards the draft would make, with pending suggestions shown as if

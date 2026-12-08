@@ -11,6 +11,7 @@ import { Agents } from './screens/Agents';
 import { Browse } from './screens/Browse';
 import { Decks } from './screens/Decks';
 import { History } from './screens/History';
+import { NoteTypes } from './screens/NoteTypes';
 import { Pair } from './screens/Pair';
 import { Proposals } from './screens/Proposals';
 import { Study } from './screens/Study';
@@ -25,6 +26,7 @@ const SCREENS: [Screen, string, () => ReactNode][] = [
   ['browse', 'browse', Browse],
   ['proposals', '', Proposals],
   ['history', '', History],
+  ['notetypes', 'notetypes', NoteTypes],
   ['tokens', '', Tokens],
   ['sync', '', Sync],
   ['agents', '', Agents],

@@ -14,7 +14,7 @@ use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 use time::OffsetDateTime;
 
-use crate::history::{UndoStep, UndoSteps};
+use crate::history::{NoteBefore, UndoStep, UndoSteps};
 use crate::{ChangeStatus, Collection, Result, StoreError, Tx, from_ms, parse_uuid, to_ms};
 
 /// What happened to a submitted change.
@@ -113,7 +113,7 @@ impl From<serde_json::Error> for AgentError {
     }
 }
 
-fn invalid(msg: impl Into<String>) -> AgentError {
+pub(crate) fn invalid(msg: impl Into<String>) -> AgentError {
     AgentError::Op(OpError::Invalid(msg.into()))
 }
 
@@ -621,6 +621,7 @@ impl Collection {
                 Op::Suspend { .. } => item.kind = "suspend",
                 Op::Unsuspend { .. } => item.kind = "unsuspend",
                 Op::CreateNoteType { .. } => item.kind = "create_note_type",
+                Op::UpdateNoteType { .. } => item.kind = "update_note_type",
                 _ => {}
             }
             out.push(item);
@@ -882,6 +883,11 @@ impl Collection {
                     return Err(invalid("a note type needs at least one field and template"));
                 }
             }
+            Op::UpdateNoteType {
+                note_type,
+                field_map,
+                template_map,
+            } => self.validate_note_type_update(note_type, field_map, template_map)?,
             Op::Import(_) | Op::Answer { .. } => {
                 return Err(invalid("this kind of change cannot be submitted"));
             }
@@ -965,6 +971,16 @@ impl Collection {
             }
             Op::Suspend { cards } => format!("Suspend {} cards", cards.len()),
             Op::CreateNoteType { note_type } => format!("New note type: {}", note_type.name),
+            Op::UpdateNoteType {
+                note_type,
+                field_map,
+                template_map,
+            } => crate::note_types::describe_update(
+                nt(&note_type.id).as_ref(),
+                note_type,
+                field_map,
+                template_map,
+            ),
             Op::Unsuspend { cards } => format!("Unsuspend {} cards", cards.len()),
             Op::SetDeckConfig { config } => format!(
                 "Update preset {:?}: retention {:.0}%, {} new/day, {} FSRS parameters",
@@ -1142,6 +1158,19 @@ pub(crate) fn apply_ops(tx: &Tx<'_>, ops: &[Op], now: OffsetDateTime) -> Result<
                     note_type: note_type.id,
                 });
             }
+            Op::UpdateNoteType {
+                note_type,
+                field_map,
+                template_map,
+            } => {
+                undo.push(update_note_type(
+                    tx,
+                    note_type,
+                    field_map,
+                    template_map,
+                    now,
+                )?);
+            }
             Op::AddNote { deck, note } => {
                 undo.push(UndoStep::DeleteNote { note: note.id });
                 let note_type = note_type_for(tx, note.note_type)?;
@@ -1238,7 +1267,87 @@ pub(crate) fn apply_ops(tx: &Tx<'_>, ops: &[Op], now: OffsetDateTime) -> Result<
     Ok(undo)
 }
 
-fn note_type_for(tx: &Tx<'_>, id: NoteTypeId) -> Result<NoteType> {
+/// Apply an `UpdateNoteType`: the new definition, notes remapped to the
+/// new fields, cards renumbered to the new templates, and cards for
+/// templates that now have content. Returns how to undo it.
+fn update_note_type(
+    tx: &Tx<'_>,
+    note_type: &NoteType,
+    field_map: &[Option<u32>],
+    template_map: &[Option<u32>],
+    now: OffsetDateTime,
+) -> Result<UndoStep> {
+    let old = note_type_for(tx, note_type.id)?;
+    let id = note_type.id.0.to_string();
+    let notes: Vec<(String, String, i64)> = {
+        let mut stmt = tx
+            .tx
+            .prepare("SELECT id, fields, modified_ms FROM notes WHERE note_type = ?1")?;
+        stmt.query_map([&id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?
+    };
+    tx.update_note_type(note_type)?;
+
+    let mut before = Vec::new();
+    if !crate::note_types::fields_unchanged(field_map, old.fields.len()) {
+        for (note, fields, modified_ms) in &notes {
+            let values: Vec<String> = serde_json::from_str(fields)?;
+            let values = crate::note_types::remap_fields(&values, field_map);
+            tx.tx.execute(
+                "UPDATE notes SET fields = ?2, modified_ms = ?3 WHERE id = ?1",
+                params![note, serde_json::to_string(&values)?, to_ms(now)],
+            )?;
+            before.push(NoteBefore {
+                note: NoteId(parse_uuid(note)?),
+                fields: fields.clone(),
+                modified_ms: *modified_ms,
+            });
+        }
+    }
+
+    let mut ordinals = Vec::new();
+    if note_type.kind == NoteTypeKind::Standard
+        && !crate::note_types::fields_unchanged(template_map, old.templates.len())
+    {
+        let cards: Vec<(String, u16)> = {
+            let mut stmt = tx.tx.prepare(
+                "SELECT c.id, c.ordinal FROM cards c JOIN notes n ON n.id = c.note
+                 WHERE n.note_type = ?1",
+            )?;
+            stmt.query_map([&id], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?
+        };
+        for (card, ordinal) in cards {
+            let Some(new) = template_map.iter().position(|m| *m == Some(ordinal as u32)) else {
+                continue;
+            };
+            if new as u16 != ordinal {
+                tx.tx.execute(
+                    "UPDATE cards SET ordinal = ?2 WHERE id = ?1",
+                    params![card, new as i64],
+                )?;
+                ordinals.push((CardId(parse_uuid(&card)?), ordinal));
+            }
+        }
+    }
+
+    let mut remove_cards = Vec::new();
+    for (note, _, _) in &notes {
+        remove_cards.extend(add_missing_cards(tx, NoteId(parse_uuid(note)?))?);
+    }
+    Ok(UndoStep::RestoreNoteType {
+        note_type: Box::new(old),
+        notes: notes
+            .iter()
+            .map(|(n, _, _)| parse_uuid(n).map(NoteId))
+            .collect::<Result<_>>()?,
+        before,
+        ordinals,
+        remove_cards,
+    })
+}
+
+pub(crate) fn note_type_for(tx: &Tx<'_>, id: NoteTypeId) -> Result<NoteType> {
     let (name, kind, fields, templates, css, sort_field, latex): (
         String,
         String,
