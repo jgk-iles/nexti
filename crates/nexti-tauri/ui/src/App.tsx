@@ -4,7 +4,7 @@
 // card frame stays loaded.
 import { useEffect, type ReactNode } from 'react';
 import { Hints } from './components/Hints';
-import { Sidebar } from './components/Sidebar';
+import { AppBar, MoreSheet, Sidebar, TabBar } from './components/Sidebar';
 import { Titlebar } from './components/Chrome';
 import { Add } from './screens/Add';
 import { Agents } from './screens/Agents';
@@ -35,18 +35,23 @@ const SCREENS: [Screen, string, () => ReactNode][] = [
 
 export function App() {
   const screen = useStore((s) => s.screen);
+  const layout = useStore((s) => s.layout);
+  const detail = useStore((s) => s.detail);
   useEffect(() => { document.body.classList.toggle('studying', screen === 'study'); }, [screen]);
   return (
-    <div id="app">
+    <div id="app" className={'layout-' + layout + (detail ? ' show-detail' : '')}>
       <Sidebar />
       <main id="main">
         <Titlebar />
+        <AppBar />
         {SCREENS.map(([id, cls, View]) => (
           <section key={id} id={'screen-' + id} className={'screen' + (cls ? ' ' + cls : '') + (screen === id ? ' on' : '')}>
             {screen === id || id === 'study' ? <View /> : null}
           </section>
         ))}
         <Hints />
+        <TabBar />
+        <MoreSheet />
       </main>
     </div>
   );

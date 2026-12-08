@@ -46,7 +46,9 @@ export function Decks() {
     <section className="today">
       <div className="lede">
         <div className="label">Today</div>
-        <div className="big">{due ? `${due} cards · about ${minutes} min` : 'All done for today'}</div>
+        <div className="big">{due
+          ? <><span className="nb">{`${due} card${due === 1 ? '' : 's'}`}</span> · <span className="nb">{`about ${minutes} min`}</span></>
+          : 'All done for today'}</div>
         <div className="sub">{pending
           ? `${pending} proposed change${pending === 1 ? '' : 's'} waiting for review`
           : 'No agent proposals waiting'}</div>
