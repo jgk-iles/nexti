@@ -12,6 +12,8 @@ Joe's Anki collection imported intact, studied daily with FSRS in a fast native 
 | --- | --- | --- |
 | Model | Open source; everything works self-hosted for free; paid = managed hosting for convenience only | Decided |
 | License | AGPL-3.0-or-later across all crates | Decided (#1) |
+| Contributions | Developer Certificate of Origin (`Signed-off-by` on each commit), no CLA; see [CONTRIBUTING.md](../CONTRIBUTING.md) | Decided (8 Dec 2026) |
+| Review rating | Anki's four buttons (Again, Hard, Good, Easy) are the default. Other rating modes are opt-in per user choice; first is **Auto**, where the typed-answer marker decides pass or fail (cards that ask for a typed answer, mainly cloze). Intervals stay FSRS only | Decided (8 Dec 2026), built in #87 |
 | Server database | SQLite, one database file per user on the server | Decided (#2) |
 | Card rendering | One system webview (wry) for the card area only, native GPUI for everything else; card HTML rendered in `nexti-core`; deck JS sandboxed, network off by default ([spike](spikes/d3-card-rendering.md)) | Decided (#3) |
 | Sync | Server-authoritative ordered change log of ChangeSets; field-level last-writer-wins with the losing edit kept in history; append-only review log | Decided (#4) |
