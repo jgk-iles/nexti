@@ -305,3 +305,30 @@ fn presets_optimizer_and_explanations() {
         }
     }
 }
+
+#[test]
+fn review_calendar_counts_answers_by_study_day() {
+    let (mut col, _media, now) = imported("sample-modern.apkg");
+    let before = col.review_calendar(None, now).unwrap();
+    let total_before: u32 = before.days.iter().sum();
+    let card = col
+        .store()
+        .cards()
+        .unwrap()
+        .into_iter()
+        .find(|c| c.state != CardState::New)
+        .unwrap();
+    col.answer(card.id, Rating::Good, now, Actor::User, 6_000)
+        .unwrap();
+    let after = col.review_calendar(None, now).unwrap();
+    let today = after.today.unwrap();
+    assert_eq!(after.days[today], before.days[today] + 1);
+    assert_eq!(after.days.iter().sum::<u32>(), total_before + 1);
+    assert_eq!(after.today_reviews, after.days[today]);
+    assert!(after.today_ms >= 6_000);
+    assert!(after.current_streak >= 1);
+    assert!(after.longest_streak >= after.current_streak);
+    // Years before the first review are clamped to it.
+    let earliest = col.review_calendar(Some(1990), now).unwrap();
+    assert_eq!(earliest.year, after.first_year);
+}

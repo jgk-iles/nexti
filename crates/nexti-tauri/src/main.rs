@@ -86,6 +86,7 @@ fn main() -> Result<()> {
         })
         .invoke_handler(tauri::generate_handler![
             commands::config,
+            commands::review_calendar,
             chrome::chrome,
             chrome::chrome_repaint,
             commands::overview,

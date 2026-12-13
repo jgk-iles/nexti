@@ -2,6 +2,7 @@
 //! server and ACP pairing all go through. Nothing a human can do is closed to
 //! an agent, and the reverse.
 
+pub mod calendar;
 pub mod draft;
 pub mod model;
 pub mod occlusion;
