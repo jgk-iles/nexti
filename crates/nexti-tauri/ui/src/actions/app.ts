@@ -55,12 +55,13 @@ export function go(screen: Screen): void {
   if (screen === 'sync') loadSync();
   if (screen === 'browse') loadBrowse();
   if (screen === 'agents') loadAgents();
-  setState({ screen, prompt: null });
+  setState({ screen, prompt: null, detail: false, moreOpen: false });
   if (screen === 'history') loadHistory();
 }
 
 export async function openAdd(): Promise<void> {
-  setState({ screen: 'add' });
+  const s = getState();
+  setState({ screen: 'add', detail: false, moreOpen: false, editor: s.dock ? s.editor : { ...s.editor, panelOpen: false } });
   await openEditor();
   focusFirstEmpty();
 }

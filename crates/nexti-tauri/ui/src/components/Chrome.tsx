@@ -3,6 +3,7 @@
 // sidebar's header bar, or in the content's while studying (the sidebar is
 // hidden then); right buttons always in the content's.
 import { windowAction } from '../actions/chrome';
+import { sidebarMode } from '../actions/layout';
 import { useStore } from '../store';
 
 // Icons drawn like each desktop's own: libadwaita's symbolic icons on
@@ -45,7 +46,9 @@ function WindowButton({ kind }: { kind: string }) {
 /** One slot of window buttons: the sidebar's, or the title bar's left or right. */
 export function WindowButtons({ slot, className }: { slot: 'side' | 'left' | 'right'; className: string }) {
   const chrome = useStore((s) => s.chrome);
-  const studying = useStore((s) => s.screen === 'study');
+  // Without a full sidebar (studying, the icon rail, or a phone-sized
+  // window) the left buttons move to the content's title bar.
+  const studying = useStore((s) => s.screen === 'study' || sidebarMode(s.layout, s.sidebarPref) !== 'full');
   let kinds: string[] = [];
   if (chrome?.title_bar) {
     if (slot === 'right') kinds = chrome.buttons_right;

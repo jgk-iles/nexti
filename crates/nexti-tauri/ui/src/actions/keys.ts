@@ -9,6 +9,7 @@ import { browseKey } from './browse';
 import { editorKey } from './editor';
 import { syncNow } from './sync';
 import { cancelPair } from './pair';
+import { toggleSidebar } from './layout';
 
 /** The parts of a key event the handler reads (frames send these). */
 export interface KeyLike {
@@ -30,6 +31,7 @@ export function handleKey(e: KeyLike): void {
   const typing = target?.closest?.('textarea,input,select');
   const key = e.key;
   const s = getState();
+  if ((e.ctrlKey || e.metaKey) && key === '\\') { e.preventDefault(); toggleSidebar(); return; }
   if (s.screen === 'add') {
     editorKey(e as KeyboardEvent);
     return;

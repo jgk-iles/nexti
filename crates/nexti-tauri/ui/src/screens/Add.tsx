@@ -5,12 +5,12 @@ import { importPackage } from '../actions/app';
 import {
   QUICK_ACTIONS, addNote, changeChoice, clearNote, flipPreview, stopEditing, pickType, registerField, registerFieldsRoot,
   registerPanelInput, registerTags, resolveField, scheduleSave, sendFromPanel, sendPreview, setFocused,
-  showPreviewCard, suggestionFor, togglePanel,
+  setPanel, showPreviewCard, suggestionFor, togglePanel,
 } from '../actions/editor';
 import { cancelPair, startPair } from '../actions/pair';
 import { CardFrame } from '../components/CardFrame';
 import { ChatLog, Composer } from '../components/Chat';
-import { Kbd } from '../components/common';
+import { Icon, Kbd } from '../components/common';
 import { OcclusionEditor } from '../components/Occlusion';
 import { cleanInto, cleaned, fieldHtml } from '../editorHtml';
 import { getState, useStore } from '../store';
@@ -193,13 +193,20 @@ function AgentPanel() {
   const p = useStore((s) => s.pair) || { active: false, ready: false, busy: false, agent: '', entries: [], permission: null };
   const agents = useStore((s) => s.agents);
   const open = useStore((s) => s.editor.panelOpen);
+  const dock = useStore((s) => s.dock);
   const ready = p.active && p.ready;
-  return (
-    <aside className="ed-panel" hidden={!open}>
+  return <>
+    {/* Below the docked width the panel covers the form: a tap outside closes it. */}
+    {open && !dock ? <div className="scrim ed-scrim" onClick={() => setPanel(false)} /> : null}
+    <aside className={'ed-panel' + (dock ? ' docked' : ' floating')} hidden={!open} aria-label="Agent">
+      <div className="handle" />
       <div className="ed-panel-head">
         <span className={'dot' + (ready ? ' on' : '')} />
         <b className="grow">{p.active ? p.agent : 'Agent'}</b>
         {p.busy ? <button className="btn small" onClick={() => cancelPair()}>Stop</button> : ''}
+        <button className="icon-btn plain" aria-label="Hide agent" title="Hide agent (Ctrl J)" onClick={() => setPanel(false)}>
+          <Icon>{dock ? <path d="M9 6l6 6-6 6" /> : <path d="M6 6l12 12M18 6L6 18" />}</Icon>
+        </button>
       </div>
       {!p.active && !p.entries.length
         ? <div className="chat ed-chat">
@@ -219,7 +226,7 @@ function AgentPanel() {
       <Composer placeholder="Ask about this note…" disabled={!ready} sendDisabled={!ready || p.busy}
         onSend={(text) => sendFromPanel(text)} inputRef={registerPanelInput} />
     </aside>
-  );
+  </>;
 }
 
 export function Add() {
